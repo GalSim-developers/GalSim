@@ -32,7 +32,7 @@ from .main import make_logger
 script_name = 'galsim_download_cosmos'
 
 def parse_args(command_args):
-    """Handle the command line arguments using either argparse (if available) or optparse.
+    """Handle the command line arguments using argparse.
     """
     # Another potential option we might want to add is to download the smaller training sample
     # rather than the full 4 GB file.  Right now, this just downloads the larger catalog.

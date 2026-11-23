@@ -297,107 +297,32 @@ acs_I_unrot_sci_20_cf.fits
 Shared Roman ST files
 =====================
 
-Roman_Phase-A_SRR_WFC_Zernike_and_Field_Data_170727_01.txt
-    Use ``galsim.roman.getPSF(1, bandpass)``
+These files are not shipped with GalSim, but can be installed into the ``share`` directory
+by the executable ``galsim_download_roman``.  See `Downloading the Roman PSF data` for details.
+All files here get installed into the ``roman`` subdirectory of ``share``.
 
-    Roman PSF information for SCA 1
-
-Roman_Phase-A_SRR_WFC_Zernike_and_Field_Data_170727_02.txt
-    Use ``galsim.roman.getPSF(2, bandpass)``
-
-    Roman PSF information for SCA 2
-
-Roman_Phase-A_SRR_WFC_Zernike_and_Field_Data_170727_03.txt
-    Use ``galsim.roman.getPSF(3, bandpass)``
-
-    Roman PSF information for SCA 3
-
-Roman_Phase-A_SRR_WFC_Zernike_and_Field_Data_170727_04.txt
-    Use ``galsim.roman.getPSF(4, bandpass)``
-
-    Roman PSF information for SCA 4
-
-Roman_Phase-A_SRR_WFC_Zernike_and_Field_Data_170727_05.txt
-    Use ``galsim.roman.getPSF(5, bandpass)``
-
-    Roman PSF information for SCA 5
-
-Roman_Phase-A_SRR_WFC_Zernike_and_Field_Data_170727_06.txt
-    Use ``galsim.roman.getPSF(6, bandpass)``
-
-    Roman PSF information for SCA 6
-
-Roman_Phase-A_SRR_WFC_Zernike_and_Field_Data_170727_07.txt
-    Use ``galsim.roman.getPSF(7, bandpass)``
-
-    Roman PSF information for SCA 7
-
-Roman_Phase-A_SRR_WFC_Zernike_and_Field_Data_170727_08.txt
-    Use ``galsim.roman.getPSF(8, bandpass)``
-
-    Roman PSF information for SCA 8
-
-Roman_Phase-A_SRR_WFC_Zernike_and_Field_Data_170727_09.txt
-    Use ``galsim.roman.getPSF(9, bandpass)``
-
-    Roman PSF information for SCA 9
-
-Roman_Phase-A_SRR_WFC_Zernike_and_Field_Data_170727_10.txt
-    Use ``galsim.roman.getPSF(10, bandpass)``
-
-    Roman PSF information for SCA 10
-
-Roman_Phase-A_SRR_WFC_Zernike_and_Field_Data_170727_11.txt
-    Use ``galsim.roman.getPSF(11, bandpass)``
-
-    Roman PSF information for SCA 11
-
-Roman_Phase-A_SRR_WFC_Zernike_and_Field_Data_170727_12.txt
-    Use ``galsim.roman.getPSF(12, bandpass)``
-
-    Roman PSF information for SCA 12
-
-Roman_Phase-A_SRR_WFC_Zernike_and_Field_Data_170727_13.txt
-    Use ``galsim.roman.getPSF(13, bandpass)``
-
-    Roman PSF information for SCA 13
-
-Roman_Phase-A_SRR_WFC_Zernike_and_Field_Data_170727_14.txt
-    Use ``galsim.roman.getPSF(14, bandpass)``
-
-    Roman PSF information for SCA 14
-
-Roman_Phase-A_SRR_WFC_Zernike_and_Field_Data_170727_15.txt
-    Use ``galsim.roman.getPSF(15, bandpass)``
-
-    Roman PSF information for SCA 15
-
-Roman_Phase-A_SRR_WFC_Zernike_and_Field_Data_170727_16.txt
-    Use ``galsim.roman.getPSF(16, bandpass)``
-
-    Roman PSF information for SCA 16
-
-Roman_Phase-A_SRR_WFC_Zernike_and_Field_Data_170727_17.txt
-    Use ``galsim.roman.getPSF(17, bandpass)``
-
-    Roman PSF information for SCA 17
-
-Roman_Phase-A_SRR_WFC_Zernike_and_Field_Data_170727_18.txt
-    Use ``galsim.roman.getPSF(18, bandpass)``
-
-    Roman PSF information for SCA 18
-
-Roman_SRR_WFC_Pupil_Mask_Shortwave_2048_reformatted.fits.gz
+Roman_Phase-A_SRR_WFC_Zernike_and_Field_Data_170727_{sca}.txt
     Use ``galsim.roman.getPSF(sca, bandpass)``
 
-    Roman Pupil Mask for the shorter wavelength bandpasses.
-    Relevant for bands Z087, Y106, J129, and H158
+    Roman PSF information for each SCA
 
-Roman_SRR_WFC_Pupil_Mask_Longwave_2048_reformatted.fits.gz
+Roman_pupils_{band}_SCA{sca}.npz
     Use ``galsim.roman.getPSF(sca, bandpass)``
 
-    Roman Pupil Mask for the longer wavelength bandpasses.
-    Relevant for bands F184 and W149
+    Roman pupil masks for each band and SCA. These files have field-dependent pupil plane
+    masks from the STPSF 2.3.0 data. They are not quite at the full resolution of the
+    highres masks, but there are 25 versions per SCA for more accurate variation across the
+    field of view.
+
+RST_WIM_Filter_{band}_WFI{sca}.fits.gz
+RST_WIM_Prism_prism_WFI{sca}.fits.gz
+RST_WIM_Grism_grism_WFI{sca}.fits.gz
+    Use ``galsim.roman.getPSF(sca, bandpass, pupil_bin=1)``
+
+    High-resolution pupil masks from STPSF 2.2.0 for the center of each SCA. These are used
+    whenever pupil_bin=1 is requested. They have the higher resolution needed to minimize
+    folding of the diffraction spikes by the FFT, but they don't have the full field dependence
+    of the other masks.
 
 afta_throughput.txt
     Use ``galsim.roman.getBandpasses()``

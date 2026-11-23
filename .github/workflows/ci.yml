@@ -193,6 +193,15 @@ jobs:
                 # It's not necessary on Linux, but is harmless enough.
                 FFTW_DIR=$FFTW_DIR pip install -vvv .[test]
 
+            - name: Cache Roman optical-model data
+              uses: actions/cache@v4
+              with:
+                path: ~/galsim-roman-data
+                key: ${{ runner.os }}-roman-${{ hashFiles('galsim/download_roman.py') }}
+
+            - name: Install Roman optical-model data
+              run: galsim_download_roman -q -d "$HOME/galsim-roman-data"
+
             - name: Check download_cosmos only if it changed. (And only on 1 runner)
               if: matrix.py == 3.12 && github.base_ref != ''
               run: |

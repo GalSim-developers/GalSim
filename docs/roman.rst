@@ -15,6 +15,42 @@ The demo script demo13.py illustrates the use of most of this functionality.
     not automatically imported when you ``import galsim``.
 
 
+Downloading the Roman PSF data
+==============================
+
+The Roman module uses a lot of official data that comes from the Roman project at
+Space Telescope. Specifically, the STPSF data files described in the STPSF documentation:
+https://stpsf.readthedocs.io/en/latest/installation.html
+Rather than include these files in the galsim repo, we let users download them if they want.
+If you try to do something in galsim.roman that needs these data, you will get an error
+instructing you to call::
+
+    galsim_download_roman
+
+This downloads the necessary data from the official STPSF reference-data archive, converts
+a number of things to the format that the GalSim code expects, and saves the final converted
+files in the GalSim share directory (in a subdirectory called ``roman``).
+Running the command again automatically updates an outdated or incomplete installation.
+Use ``--force`` to reinstall the current version if files have become corrupted.
+
+We are currently using version 2.3.0 of the STPSF reference files, along with the
+higher-resolution central pupil masks from version 2.2.0. If these versions of the data
+have already been downloaded locally, you can use them directly with::
+
+    galsim_download_roman --stpsf-2.3-dir /path/to/stpsf-data-2.3.0 \
+                          --stpsf-2.2-dir /path/to/stpsf-data-2.2.0
+
+This will still do the necessary conversions, but it won't download anything.
+If either directory is absent or empty, the command will offer to download the data and save it
+there, which may be easier than downloading and unpacking the tarball manually.
+
+Run::
+
+    galsim_download_roman --help
+
+to see the other available options.
+
+
 Module-level Attributes
 =======================
 
@@ -103,7 +139,8 @@ pupil_plane_file
     for the Roman telescope as seen from the center of each SCA.  When building
     the PSF with galsim.roman.getPSF, it will use the correct one for the given
     SCA.  However, for backwards compatibility, if anyone needs a generic image
-    of the pupil plane, this file is for SCA 2, near the center of the WFC field.
+    of the pupil plane, this file is for the J129 filter on SCA 2, near the
+    center of the WFC field.
 
 pupil_plane_scale
     The pixel scale in meters per pixel for the image in pupil_plane_file.
