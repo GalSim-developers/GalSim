@@ -1,3 +1,9 @@
 COSMOS_23.5_training_sample
 COSMOS_25.2_training_sample
 AEGIS
+roman/Roman_postSCIPA_aberrations_*.npz
+roman/Roman_pupils_*.npz
+roman/RST_WIM_*_WFI*.fits.gz
+roman/RST_HighresPupil_*_WFI*.fits.gz
+roman/RST_WSM_*_WFI*.fits.gz
+roman/version.txt
