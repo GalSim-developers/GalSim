@@ -26,7 +26,7 @@ import galsim.download_cosmos  # Not imported automatically
 from galsim_test_helpers import *
 
 # This file tests the galsim_download_cosmos executable.
-# We use a lock of mocking to do these tests.  We mock user input, urlopen, and more.
+# We use a lot of mocking to do these tests.  We mock user input, urlopen, and more.
 # The directory fake_cosmos has a tarball for the 23.5 sample and a directory for 25.2.
 # So we use these separately at times when we need one or the other to exist.
 
@@ -164,8 +164,9 @@ def test_query():
 # Need to call these before each time make_logger is repeated.  Else duplicate handles.
 def remove_handler():
     logger = logging.getLogger('galsim')
-    for handler in logger.handlers:
+    for handler in list(logger.handlers):
         logger.removeHandler(handler)
+        handler.close()
 
 @timer
 def test_names():

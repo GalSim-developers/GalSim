@@ -183,4 +183,5 @@ from . import cdmodel
 from . import utilities
 from . import fft
 from . import download_cosmos
+from . import download_roman
 from . import zernike

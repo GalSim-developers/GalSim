@@ -14,6 +14,7 @@ repository = "https://github.com/GalSim-developers/GalSim"
 [project.scripts]
 galsim = "galsim.__main__:run_main"
 galsim_download_cosmos = "galsim.download_cosmos:run_main"
+galsim_download_roman = "galsim.download_roman:run_main"
 
 [project.optional-dependencies]
 test = ["pytest", "pytest-xdist", "pytest-timeout", "scipy", "pyyaml"]

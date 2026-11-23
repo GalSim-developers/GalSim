@@ -1,0 +1,383 @@
+# Copyright (c) 2012-2026 by the GalSim developers team on GitHub
+# https://github.com/GalSim-developers
+#
+# This file is part of GalSim: The modular galaxy image simulation toolkit.
+# https://github.com/GalSim-developers/GalSim
+#
+# GalSim is free software: redistribution and use in source and binary forms,
+# with or without modification, are permitted provided that the following
+# conditions are met:
+#
+# 1. Redistributions of source code must retain the above copyright notice, this
+#    list of conditions, and the disclaimer given in the accompanying LICENSE
+#    file.
+# 2. Redistributions in binary form must reproduce the above copyright notice,
+#    this list of conditions, and the disclaimer given in the documentation
+#    and/or other materials provided with the distribution.
+#
+"""Download and prepare the official Roman optical-model data for GalSim."""
+
+import argparse
+import csv
+import hashlib
+from pathlib import Path
+import shutil
+import sys
+import tarfile
+from tempfile import TemporaryDirectory
+from urllib.request import urlopen
+
+import numpy as np
+
+from .meta_data import share_dir
+from .download_cosmos import query_yes_no
+from .main import make_logger
+from ._pyfits import pyfits
+
+# Define the Roman reference data that we will be using.
+# We get the data from two different versions, since they no longer ship the high-res
+# pupil planes with the 2.3.0 data. So these come from 2.2.0.
+# We will download these (if not already downloaded) and convert the data into the
+# format that galsim.roman expects.
+im_filters = ['F062', 'F087', 'F106', 'F129', 'F146', 'F158', 'F184', 'F213']
+spec_filters = ['Grism', 'Prism']
+spec_filters_ab = ['GRISM0', 'GRISM1', 'PRISM']  # Aberrations are different for 0th and 1st order
+data_info = {
+    '2.3.0': {
+        'url': 'https://stsci.box.com/shared/static/6bddlzcocmty1fsvfgpxrbo2s836z90j.gz',
+        'sha256': 'c1bcaacea472b424795ae8b202ade2a330328ee01bc2de1f8d0030a4b14e7431',
+        'sources': ['version.txt'] +
+            # pupil planes, 25 per sca (not full resolution -- pupil_bin >= 2)
+            [f'WFI/pupils/RST_WFI_pupil_{band}_WFI{sca:02d}_allfieldpoints.fits.gz'
+             for  band in im_filters+spec_filters for sca in range(1, 19)] +
+            # aberrations at 25 locations per sca
+            [f'WFI/aberrations/{band}_25fields_zernike_Z210_multiwavelength.csv'
+             for band in im_filters] +
+            [f'WFI/aberrations/{band}_5fields_zernike_Z45_multiwavelength.csv'
+             for band in spec_filters_ab],
+    },
+    '2.2.0': {
+        'url': 'https://stsci.box.com/shared/static/mjst9j056ibf2uph4gxy8qxmi89tjzwk.gz',
+        'sha256': 'bbdfbe7c5aa7ee7fdb60efed13720ba3e0619c976b77aa0d63941dd59a4b6a98',
+        'sources': ['version.txt'] +
+            # pupil planes at full resolution, but only at the centers of the scas.
+            [f'WFI/pupils/RST_WIM_Filter_{band}_WFI{sca:02d}.fits.gz'
+             for band in im_filters for sca in range(1, 19)] +
+            [f'WFI/pupils/RST_WSM_{spec}_{spec.lower()}_WFI{sca:02d}.fits.gz'
+             for spec in spec_filters for sca in range(1, 19)]
+    },
+}
+
+def convert_aberrations(data_info, output_dir, logger):
+    """Convert the data in the csv file to binary npz format.
+    """
+    from .roman import n_pix
+
+    tables = [(band, 25, 210) for band in im_filters]
+    tables += [(band, 5, 45) for band in spec_filters_ab]
+    info = data_info['2.3.0']
+    data_dir = info['data_dir']
+    logger.info('Converting Roman aberration tables from %s' % data_dir)
+    source_location = str(data_dir.resolve()) if info['dir'] is not None else info['url']
+    version = (data_dir/'version.txt').read_text().strip()
+    if version != '2.3.0':
+        raise ValueError('Expected STPSF data 2.3.0; found %s' % version)
+    output_dir.mkdir(parents=True, exist_ok=True)
+    for band, n_field, n_zernike in tables:
+        source = data_dir/'WFI'/'aberrations'/(
+            f'{band}_{n_field}fields_zernike_Z{n_zernike}_multiwavelength.csv')
+        with source.open() as stream:
+            rows = list(csv.DictReader(stream))
+        waves = sorted({float(row['wave']) for row in rows})
+        coefficients = np.zeros((18, n_field, len(waves), n_zernike+1))
+        positions = np.empty((18, n_field, 2))
+        # Group the wavelength samples by SCA
+        samples_by_sca = {}
+        for row in rows:
+            sca = int(row['sca'])
+            # The delivered SCI coordinates are zero-based; GalSim uses one-based pixels.
+            position = float(row['SCI_X'])+1, float(row['SCI_Y'])+1
+            sca_samples = samples_by_sca.setdefault(sca, {})
+            sca_samples.setdefault(position, []).append(row)
+        # Each SCA has samples at a number of positions. 25 for most bands. 5 for grism/prism.
+        # For each one, there are multiple wavelengths.
+        for sca, sca_samples in samples_by_sca.items():
+            # i indexes the positions of the samples
+            for i, (position, sample_rows) in enumerate(sca_samples.items()):
+                positions[sca-1, i] = position
+                for row in sample_rows:
+                    # j indexes the wavelength
+                    j = waves.index(float(row['wave']))
+                    # Each position/wavelength has an array of Zernike coefficients.
+                    coefficients[sca-1, i, j, 1:] = [
+                        float(row[f'Z{j}']) for j in range(1, n_zernike+1)]
+
+        # Solve for a polynomial of (x,y) for each Zernike and wavelength.
+        fit_positions = (positions-(n_pix+1)/2)/n_pix
+        n_terms = 5 if n_field == 5 else 10
+        polynomials = []
+        for samples, sca_positions in zip(coefficients, fit_positions):
+            x, y = sca_positions.T
+            if n_terms == 5:
+                basis = np.column_stack((np.ones(len(x)), x, y, x*y, x*x+y*y))
+            else:
+                basis = np.column_stack([x**(degree-j)*y**j for degree in range(4)
+                                         for j in range(degree+1)])
+            values = samples.reshape(len(samples), -1)
+            solution = np.linalg.lstsq(basis, values, rcond=None)[0]
+            polynomials.append(solution.reshape(n_terms, *samples.shape[1:]))
+
+        band = band.capitalize()
+        destination = output_dir/f'Roman_postSCIPA_aberrations_{band}.npz'
+        np.savez_compressed(destination, coefficients=coefficients, positions=positions,
+                            polynomials=np.array(polynomials), waves=waves, bandpass=band,
+                            units='m', data_version=version, source=source_location)
+        info['filenames'].append(destination.name)
+
+
+def convert_pupils(data_info, output_dir, logger):
+    """Convert the pupil masks to compressed npz files separated by band and sca.
+    """
+    info = data_info['2.3.0']
+    data_dir = info['data_dir']
+    logger.info('Converting Roman pupil planes from %s' % data_dir)
+    source_location = str(data_dir.resolve()) if info['dir'] is not None else info['url']
+    version = (data_dir/'version.txt').read_text().strip()
+    if version != '2.3.0':
+        raise ValueError('Expected STPSF data 2.3.0; found %s' % version)
+    output_dir.mkdir(parents=True, exist_ok=True)
+    for band in im_filters+spec_filters:
+        for sca in range(1, 19):
+            source = data_dir/'WFI'/'pupils'/(
+                f'RST_WFI_pupil_{band}_WFI{sca:02d}_allfieldpoints.fits.gz')
+            with pyfits.open(source) as hdus:
+                pupil = hdus[0].data
+                scale = hdus[0].header['PUPLSCAL']
+                planes = {f'pupil_{number}': plane for number, plane in enumerate(pupil, 1)}
+                destination = output_dir/f'Roman_pupils_{band}_SCA{sca:02d}.npz'
+                np.savez_compressed(destination, **planes, pupil_plane_scale=scale,
+                                    data_version=version, source=source_location)
+                info['filenames'].append(destination.name)
+
+
+def convert_highres_pupils(data_info, output_dir, logger):
+    """Stage high-resolution pupils with standardized filenames.
+    """
+    info = data_info['2.2.0']
+    data_dir = info['data_dir']
+    logger.info('Preparing high-resolution Roman pupil planes from %s' % data_dir)
+    version = (data_dir/'version.txt').read_text().strip()
+    if version != '2.2.0':
+        raise ValueError('Expected STPSF data 2.2.0; found %s' % version)
+    output_dir.mkdir(parents=True, exist_ok=True)
+    for source in info['sources']:
+        if source == 'version.txt':
+            continue
+        name = Path(source).name.replace('RST_WIM_Filter_', 'RST_HighresPupil_')
+        name = name.replace('RST_WSM_Prism_prism_', 'RST_HighresPupil_Prism_')
+        name = name.replace('RST_WSM_Grism_grism_', 'RST_HighresPupil_Grism_')
+        # Preserve reusable input directories; temporary extracted files can be consumed.
+        if info['dir'] is None:
+            shutil.move(data_dir/source, output_dir/name)
+        else:
+            shutil.copyfile(data_dir/source, output_dir/name)
+        info['filenames'].append(name)
+
+
+def parse_args(command_args):
+    """Handle the command line arguments using argparse.
+    """
+    parser = argparse.ArgumentParser(
+        description='Download official Roman data and store relevant parts in share directory.')
+    parser.add_argument('-d', '--dir', type=Path,
+                        help='Install into an alternate directory and link from the GalSim share directory')
+    parser.add_argument('--nolink', action='store_true',
+                        help="Don't link to the alternate directory from the GalSim share directory")
+    parser.add_argument('--stpsf-2.3-dir', dest='stpsf_2_3_dir', type=Path,
+                        help='Reuse local v2.3.0 STPSF data, or offer to download and save it here')
+    parser.add_argument('--stpsf-2.2-dir', dest='stpsf_2_2_dir', type=Path,
+                        help='Reuse local v2.2.0 STPSF data, or offer to download and save it here')
+    parser.add_argument('-f', '--force', action='store_true',
+                        help='Regenerate already installed tables')
+    parser.add_argument('-q', '--quiet', action='store_true',
+                        help="Don't ask questions (implied by verbosity=0)")
+    parser.add_argument('-v', '--verbosity', type=int, default=2, choices=(0, 1, 2, 3),
+                        help='Integer verbosity level: min=0, max=3 [default=2]')
+    args = parser.parse_args(command_args)
+    args.quiet = args.quiet or args.verbosity == 0
+    args.log_file = None
+    args.log_format = None
+    return args
+
+def _download_data(version, info, work_dir, quiet, logger):
+    """Reuse local reference data or download, verify, and extract an official archive.
+    """
+    data_dir = info['dir']
+    if data_dir is None:
+        # If we aren't given a local dir, make a temporary directory.
+        data_dir = work_dir/f'stpsf-data-{version}'
+
+        # We'll only bother extracting the sources in info['sources']
+        only_sources = True
+    else:
+        # If the given directory exists and has all the files we need, we don't need to do anything.
+        if all((data_dir/source).is_file() for source in info['sources']):
+            logger.info(f"Using data from {data_dir}")
+            return data_dir
+
+        # If it exists here, it must not have everything we need.
+        # See if the user wants us to re-download it.
+        incomplete = data_dir.exists()
+        if incomplete:
+            logger.warning('STPSF data %s in %s seem incomplete.' % (version, data_dir))
+
+        # Ask whether to (Re-)download the data into data_dir.
+        # If quiet, we just assume they want us to.
+        if not quiet:
+            action = 'Re-download' if incomplete else 'Download'
+            answer = query_yes_no('%s STPSF data %s and save it in %s?' %
+                                  (action, version, data_dir), default=None)
+            if answer == 'no':
+                return None
+
+        # When data_dir is given, we extract everything, not just the sources we will use.
+        only_sources = False
+
+    # Download the tarball.
+    archive = work_dir/f'stpsf-data-{version}.tar.gz'
+    logger.info('Downloading STPSF data %s from %s' % (version, info['url']))
+    with urlopen(info['url']) as response, archive.open('wb') as stream:
+        shutil.copyfileobj(response, stream)
+    with archive.open('rb') as stream:
+        checksum = hashlib.sha256()
+        for block in iter(lambda: stream.read(1024*1024), b''):
+            checksum.update(block)
+    if checksum.hexdigest() != info['sha256']:
+        raise ValueError('STPSF archive checksum does not match the expected data release. ' +
+                         f"Got {checksum.hexdigest()}, expected {info['sha256']}")
+
+    # If the user requested to save the download into a local directory, do that now.
+    # Otherwise, just unpack the files we need into the temporary directory.
+    with tarfile.open(archive, 'r:gz') as package:
+        for member in package:
+            if not member.isfile():
+                # Skip directory entries. They'll get made automatically.
+                continue
+            name = Path(member.name).relative_to('stpsf-data')
+            if only_sources and name.as_posix() not in info['sources']:
+                continue
+            target = data_dir/name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            with package.extractfile(member) as source, target.open('wb') as out:
+                shutil.copyfileobj(source, out)
+    return data_dir
+
+
+def _link_data(destination, args, logger):
+    """Link an alternate Roman data directory from the GalSim share directory.
+    """
+    # If share/roman is already the destination, we don't need to link anything.
+    roman_dir = Path(share_dir)/'roman'
+    if destination.resolve() == roman_dir.resolve():
+        return
+
+    # Remove any existing link or data so we can link to the new installation location.
+    if roman_dir.is_symlink():
+        roman_dir.unlink()
+    elif roman_dir.exists():
+        if not args.force and not args.quiet:
+            answer = query_yes_no('Remove the existing Roman data directory to make the link?',
+                                  default='no')
+            if answer == 'no':
+                return
+        shutil.rmtree(roman_dir)
+
+    # Link share/roman to where we installed the data files.
+    roman_dir.parent.mkdir(parents=True, exist_ok=True)
+    roman_dir.symlink_to(destination.resolve(), target_is_directory=True)
+    logger.info('Linked Roman optical-model data from %s to %s' % (roman_dir, destination))
+
+
+def download_roman(args, logger):
+    """Install files needed by the galsim.roman module into the GalSim share directory.
+
+    Includes:
+        1. Roman_postSCIPA_aberrations_{band}.npz
+           contain the aberration coefficients as a function of SCA, position, wavelength.
+        2. Roman_pupils_{band}_SCA{sca}.npz
+           contain 25 pupil plane masks for each band and SCA.
+        3. RST_HighresPupil_{band}_WFI{sca}.fits.gz
+           are high-resolution pupil plane mask for each filter at the center of each SCA
+    """
+    installed_version = ' '.join(data_info.keys())
+
+    # Check if we have a local version or if we need to download.
+    data_info['2.3.0']['dir'] = args.stpsf_2_3_dir
+    data_info['2.2.0']['dir'] = args.stpsf_2_2_dir
+    destination = args.dir.expanduser() if args.dir is not None else Path(share_dir)/'roman'
+
+    # Check for a dysfunctional dir specification.
+    roman_dir = (Path(share_dir)/'roman').resolve()
+    if roman_dir in destination.resolve().parents:
+        raise ValueError('--dir cannot be inside the normal Roman data directory: %s' %
+                         roman_dir)
+
+    # Check if the destination already has the sentinel for the current version.
+    # If the file is present and indicates the correct installed_version, we don't need
+    # to redo the install. Just update the link if necessary.
+    version_file = destination/'version.txt'
+    current_version = version_file.read_text().strip() if version_file.is_file() else None
+    if not args.force and current_version == installed_version:
+        logger.warning('Roman optical-model data are already installed in %s.'%destination +
+                       'Use --force to replace them.')
+        if not args.nolink:
+            _link_data(destination, args, logger)
+        return
+
+    # Prepare all the converted files in a temporary location before replacing installed data.
+    # If there are no errors during conversion, we'll move all the files at the end to the
+    # destination directory.
+    with TemporaryDirectory() as temporary:
+        work_dir = Path(temporary)
+
+        # Download the data or reuse the existing data.
+        # Either way, the data will be in data_dir for further processing.
+        for version, info in data_info.items():
+            if info['dir'] is not None:
+                info['dir'] = info['dir'].expanduser()
+            info['data_dir'] = _download_data(version, info, work_dir,
+                                              args.quiet or args.force, logger)
+            if info['data_dir'] is None:
+                return
+            info['filenames'] = []  # These will be the files installed in share/roman
+
+        # Process the files we care about:
+        converted = work_dir/'converted'
+        convert_aberrations(data_info, converted, logger)
+        convert_pupils(data_info, converted, logger)
+        convert_highres_pupils(data_info, converted, logger)
+
+        # Move all processed files to the GalSim share directory.
+        destination.mkdir(parents=True, exist_ok=True)
+        # Remove any existing version_file, so its existence marks a successful install.
+        version_file.unlink(missing_ok=True)
+        for info in data_info.values():
+            for name in info['filenames']:
+                shutil.move(converted/name, destination/name)
+        # Now write the sentinel file to indicate the installation is complete.
+        version_file.write_text(installed_version+'\n')
+
+    logger.info('Installed Roman optical-model data in %s' % destination)
+    if not args.nolink:
+        _link_data(destination, args, logger)
+
+def main(command_args):
+    """The whole process given command-line parameters in their native (non-ArgParse) form.
+    """
+    args = parse_args(command_args)
+    logger = make_logger(args)
+    download_roman(args, logger)
+
+def run_main():
+    """Run the installed command-line entry point."""
+    main(sys.argv[1:])
