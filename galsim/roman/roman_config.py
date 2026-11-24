@@ -21,6 +21,7 @@ from . import n_pix, exptime, dark_current, read_noise, gain
 from . import stray_light_fraction, thermal_backgrounds
 from .roman_psfs import getPSF
 from .roman_bandpass import getBandpass, getBandpasses
+from . import normalize_filter
 from .roman_wcs import getWCS
 from .roman_backgrounds import getSkyLevel
 from ..config import ParseAberrations, BandpassBuilder, GetAllParams, GetRNG
@@ -172,7 +173,8 @@ class RomanSCAImageBuilder(ScatteredImageBuilder):
         params = GetAllParams(config, base, req=req, opt=opt, ignore=ignore+extra_ignore)[0]
 
         self.sca = params['SCA']
-        self.filter = params['filter']  # filter is the name, bandpass will be the built Bandpass.
+        # filter is the name, bandpass will be the built Bandpass.
+        self.filter = normalize_filter(params['filter'])
         base['SCA'] = self.sca
 
         self.exptime = params.get('exptime', exptime)  # Default is roman standard exposure time.

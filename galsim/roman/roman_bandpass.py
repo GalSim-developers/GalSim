@@ -29,6 +29,8 @@ from .. import meta_data
 from ..errors import GalSimValueError, galsim_warn
 from .. import Bandpass, LookupTable
 
+from . import normalize_filter
+
 def getBandpasses(AB_zeropoint=True, default_thin_trunc=True, include_all_bands=False, bandnames=None,
     **kwargs):
     """Utility to get a dictionary containing the Roman ST bandpasses used for imaging.
@@ -115,7 +117,9 @@ def getBandpasses(AB_zeropoint=True, default_thin_trunc=True, include_all_bands=
 
     if bandnames is None:
         bandnames = data.dtype.names[1:]
-    elif (invalid_bandnames := set(bandnames).difference(data.dtype.names[1:])):
+    else:
+        bandnames = [normalize_filter(name) for name in bandnames]
+    if invalid_bandnames := set(bandnames).difference(data.dtype.names[1:]):
         raise GalSimValueError("Invalid Roman bandpasses requested;",
                                value=invalid_bandnames,
                                allowed_values=data.dtype.names[1:],
@@ -203,5 +207,6 @@ def getBandpass(bandname, AB_zeropoint=True, default_thin_trunc=True, **kwargs):
 
     @returns A Bandpass object for the specified band.
     """
+    bandname = normalize_filter(bandname)
     return getBandpasses(AB_zeropoint=AB_zeropoint, default_thin_trunc=default_thin_trunc,
                           include_all_bands=True, bandnames=[bandname], **kwargs)[bandname]

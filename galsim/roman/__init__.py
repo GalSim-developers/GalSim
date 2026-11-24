@@ -53,26 +53,49 @@ thermal_backgrounds = {'R062': 0.00, # e-/pix/s
 pixel_scale_mm = 0.01 # mm
 
 # There are actually separate pupil plane files for each SCA, since the view of the pupil
-# obscuration is different from different locations on the focal plane.  It's also modestly
-# wavelength dependent, so there is a different file appropriate for F184, the longest wavelength
-# filter.  This file is for SCA2, which is near the center and for short wavelengths, so in
-# some sense the most typical example of the pupil mask.  If anyone needs a generic pupil
+# obscuration is different from different locations on the focal plane. It's also modestly
+# wavelength dependent, so there is a different file appropriate for each filter. This file
+# is for J129 at the center of SCA2, which is near the center of the focal plane, so in some
+# sense it is the most typical example of the pupil mask. If anyone needs a generic pupil
 # plane file to use, this one should be fine.
-pupil_plane_file = os.path.join(meta_data.share_dir, 'roman', 'SCA2_rim_mask.fits.gz')
+pupil_plane_file = os.path.join(meta_data.share_dir, 'roman',
+                                'RST_HighresPupil_F129_WFI02.fits.gz')
 
-# The pupil plane files all keep track of their correct pixel scale, but for the exit pupil,
-# rather than the input pupil.  The scaling to use to get to the entrance pupil, which is what
-# we actually want, is in the header as PUPILMAG. The result for the above file is given here.
-pupil_plane_scale = 0.00111175097
+# Physical scale in meters per pixel of the above pupil plane at the entrance pupil.
+# This value is also given as PIXELSCL in the FITS header.
+pupil_plane_scale = 0.001246344926097782
 
-# Which bands should use the long vs short pupil plane files for the PSF.
-# F184, K213
+# The separation between long and short waves is historical. Now there are reference files
+# for each filter separately, but we preserve the old names in case people were using them.
 longwave_bands = ['F184', 'K213']
-# R062, Z087, Y106, J129, H158, W146, SNPrism, Grism_0thOrder, Grism_1stOrder.
-# Note that the last three are not imaging bands.
 non_imaging_bands = ['Grism_0thOrder', 'Grism_1stOrder', 'SNPrism']
-shortwave_bands = ['R062', 'Z087', 'Y106', 'J129', 'H158', 'W146'] \
-    + non_imaging_bands
+shortwave_bands = ['R062', 'Z087', 'Y106', 'J129', 'H158', 'W146'] + non_imaging_bands
+
+# The project has changed their official names for the filters over the years. We still keep
+# the old names as canonical in our data products, but we allow users to use the new names
+# if they prefer.
+# This maps the historical names to STPSF's preferred names:
+stpsf_filter_name = {
+    'R062': 'F062',
+    'Z087': 'F087',
+    'Y106': 'F106',
+    'J129': 'F129',
+    'W146': 'F146',
+    'H158': 'F158',
+    'F184': 'F184',
+    'K213': 'F213',
+    'Grism_0thOrder': 'Grism0',
+    'Grism_1stOrder': 'Grism1',
+    'SNPrism': 'Prism'
+}
+# This maps the STPSF names to the historical names used by GalSim:
+galsim_filter_name = {new: old for old, new in stpsf_filter_name.items()}
+
+def normalize_filter(filter):
+    """Return the historical name used by GalSim corresponding to the given name, which may
+    be either a new STPSF name or already a GalSim name.
+    """
+    return galsim_filter_name.get(filter, filter)
 
 stray_light_fraction = 0.1
 

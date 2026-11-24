@@ -512,5 +512,27 @@ def test_convert_highres_pupils():
             assert target.read_bytes() == source.read_bytes()
             assert target.name in data_info['2.2.0']['filenames']
 
+
+@timer
+def test_missing_roman_data():
+    """Missing Roman PSF data should explain how to install the required data.
+    """
+    # Functions in the roman module that need the stpsf-data give an error that explains
+    # how to download the data.
+    import galsim.roman
+    root = Path('output')
+    with mock.patch.object(galsim.meta_data, 'share_dir', str(root)):
+        galsim.roman.roman_psfs._make_aperture.clear()
+        with assert_raises(OSError) as error:
+            galsim.roman.getPSF(1, 'H158', wavelength=1500.)
+        assert 'galsim_download_roman' in str(error.exception)
+
+        # A missing high-resolution FITS file also reports the installation command.
+        with assert_raises(OSError) as error:
+            galsim.roman.getPSF(1, 'H158', wavelength=1500., pupil_bin=1)
+        assert 'RST_HighresPupil_F158_WFI01.fits.gz' in str(error.exception)
+        assert 'galsim_download_roman' in str(error.exception)
+
+
 if __name__ == '__main__':
     runtests(__file__)
