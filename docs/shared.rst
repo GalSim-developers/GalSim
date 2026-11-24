@@ -314,9 +314,7 @@ Roman_pupils_{band}_SCA{sca}.npz
     highres masks, but there are 25 versions per SCA for more accurate variation across the
     field of view.
 
-RST_WIM_Filter_{band}_WFI{sca}.fits.gz
-RST_WIM_Prism_prism_WFI{sca}.fits.gz
-RST_WIM_Grism_grism_WFI{sca}.fits.gz
+RST_HighresPupil_{band}_WFI{sca}.fits.gz
     Use ``galsim.roman.getPSF(sca, bandpass, pupil_bin=1)``
 
     High-resolution pupil masks from STPSF 2.2.0 for the center of each SCA. These are used

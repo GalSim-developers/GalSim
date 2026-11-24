@@ -552,6 +552,24 @@ def test_roman_single_bandpass():
     assert bp.name == "SNPrism"
 
 @timer
+def test_roman_bandpass_aliases():
+    """Check STPSF aliases for the traditional bandpass and PSF names.
+    """
+    # Both names select identical throughput, sky background, and pupil data.
+    for old, new in [('R062', 'F062'), ('Z087', 'F087'), ('Y106', 'F106'),
+                     ('J129', 'F129'), ('W146', 'F146'), ('H158', 'F158'),
+                     ('K213', 'F213'), ('SNPrism', 'Prism'),
+                     ('Grism_0thOrder', 'Grism0'), ('Grism_1stOrder', 'Grism1')]:
+        bandpass = galsim.roman.getBandpass(new)
+        assert bandpass.name == old
+        assert bandpass == galsim.roman.getBandpass(old)
+        assert set(galsim.roman.getBandpasses(bandnames=[new], include_all_bands=True)) == {old}
+        old_psf = galsim.roman.getPSF(1, old, wavelength=1000., pupil_bin=8)
+        new_psf = galsim.roman.getPSF(1, new, wavelength=1000., pupil_bin=8)
+        assert old_psf == new_psf
+
+
+@timer
 def test_roman_detectors():
     """Test the Roman detector routines for consistency with standard detector routines.
     """
@@ -705,8 +723,8 @@ def test_roman_psfs(run_slow):
     all_bp = galsim.roman.getBandpasses()
     zbp = all_bp['Z087']
     use_lam = zbp.effective_wavelength
-    psf_chrom = galsim.roman.getPSF(use_sca, None, pupil_bin=8)
-    psf_achrom = galsim.roman.getPSF(use_sca, None, wavelength=use_lam, pupil_bin=8)
+    psf_chrom = galsim.roman.getPSF(use_sca, 'Z087', pupil_bin=8)
+    psf_achrom = galsim.roman.getPSF(use_sca, 'Z087', wavelength=use_lam, pupil_bin=8)
     psf_achrom2 = galsim.roman.getPSF(use_sca, 'Z087', wavelength=use_lam, pupil_bin=8)
     # First, we can draw the achromatic PSF.
     im_achrom = psf_achrom.drawImage(scale=galsim.roman.pixel_scale)
@@ -771,14 +789,11 @@ def test_roman_psfs(run_slow):
     with assert_raises(galsim.GalSimValueError):
         galsim.roman.getPSF(SCA=use_sca, bandpass=3)
 
-    # Make sure we can instantiate a PSF with bandpass='short'/'long' and get an equivalent object
-    # when we're not using interpolation.
+    # Filter-specific pupils require named bandpasses even for monochromatic PSFs.
     use_sca = 3
-    bp_type = 'long'
-    bp = galsim.roman.longwave_bands[0]
-    psf1 = galsim.roman.getPSF(use_sca, bp, pupil_bin=8)
-    psf2 = galsim.roman.getPSF(use_sca, 'long', pupil_bin=8)
-    assert psf1==psf2
+    for band in [None, 'short', 'long']:
+        with assert_raises(galsim.GalSimValueError):
+            galsim.roman.getPSF(use_sca, band, wavelength=use_lam, pupil_bin=8)
 
     # Test some variation in the accuracy settings.
     kwargs_list = [
@@ -853,7 +868,7 @@ def test_roman_basic_numbers():
                                'Grism_1stOrder': 0.00,
                               }
     ref_pupil_plane_file = os.path.join(
-            galsim.meta_data.share_dir, 'roman', 'SCA2_rim_mask.fits.gz')
+            galsim.meta_data.share_dir, 'roman', 'RST_HighresPupil_F129_WFI02.fits.gz')
     ref_stray_light_fraction = 0.1
     ref_ipc_kernel = np.array([ [0.001269938, 0.015399776, 0.001199862],
                                 [0.013800177, 1.0,         0.015600367],
@@ -897,6 +912,49 @@ def test_roman_basic_numbers():
     assert galsim.roman.jitter_rms==ref_jitter_rms
     assert galsim.roman.charge_diffusion==ref_charge_diffusion
 
+    # The representative pupil retains the original high resolution and entrance-pupil scale.
+    pupil = galsim.fits.read(galsim.roman.pupil_plane_file, read_header=True)
+    assert pupil.array.shape == (2048, 2048)
+    np.testing.assert_allclose(galsim.roman.pupil_plane_scale, pupil.header['PIXELSCL'])
+
+
+@timer
+def test_roman_pupils():
+    """Check pupil binning, physical scale, and high-resolution aperture caching.
+    """
+    # pupil_bin=2 uses the native current 1024-pixel mask.
+    wave = 1000.
+    native = galsim.roman.getPSF(7, 'Y106', wavelength=wave, pupil_bin=2)
+    native_image = native.original._aper._pupil_plane_im
+    assert native_image.array.shape == (1024, 1024)
+
+    # The default pupil_bin=4 is in terms of the full high-resolution mask, even though
+    # we are using the current 1024-pixel images now.
+    default = galsim.roman.getPSF(7, 'Y106', wavelength=wave)
+    explicit = galsim.roman.getPSF(7, 'Y106', wavelength=wave, pupil_bin=4)
+    assert default == explicit
+    default_image = default.original._aper._pupil_plane_im
+    assert default_image.array.shape == (512, 512)
+    np.testing.assert_allclose(default_image.scale, 2*native_image.scale)
+
+    # Odd pupil_bin factors work and give sizes consistent with binning the original size.
+    odd = galsim.roman.getPSF(7, 'Y106', wavelength=wave, pupil_bin=3)
+    odd_image = odd.original._aper._pupil_plane_im
+    assert odd_image.array.shape == (683, 683)
+    np.testing.assert_allclose(odd_image.scale, 1.5*native_image.scale)
+
+    # pupil_bin=1 uses the full 2048-pixel mask and reuses the aperture across chip positions.
+    for sca, band in [(1, 'Y106'), (2, 'J129'), (3, 'K213'), (7, 'F184'),
+                      (18, 'SNPrism'), (8, 'Grism_0thOrder'), (8, 'Grism_1stOrder')]:
+        apertures = []
+        for x, y in [(100, 4000), (4000, 100)]:
+            high_resolution = galsim.roman.getPSF(
+                sca, band, SCA_pos=galsim.PositionD(x, y), wavelength=wave, pupil_bin=1)
+            assert high_resolution.original._aper._pupil_plane_im.array.shape == (2048, 2048)
+            apertures.append(high_resolution.original._aper)
+        # Reuse the actual cached object, rather than constructing equal apertures per position.
+        assert apertures[0] is apertures[1]
+
 
 @timer
 def test_roman_diffraction_spikes():
@@ -920,7 +978,7 @@ def test_roman_diffraction_spikes():
     scale = header['PIXELSCL']
     position = galsim.PositionD(header['DETXPIXL']+1, header['DETYPIXL']+1)
     psf = galsim.roman.getPSF(header['SCA'], header['BANDPASS'], SCA_pos=position,
-                              pupil_bin=1, wavelength=wave)
+                              pupil_bin=2, wavelength=wave)
     # The reference cutout retains pixel coordinates relative to the PSF center at (0, 0).
     galsim_image = psf.drawImage(bounds=stpsf_image.bounds, scale=scale,
                                 center=galsim.PositionD(0, 0), method='no_pixel')
@@ -963,8 +1021,9 @@ def test_roman_stpsf():
         stpsf: 2.3.1
         pysiaf: 0.24.1
         poppy: 1.2.0
-        Installed STPSF reference data: 2.3.0.
-        Pupils and aberrations: Roman Cycle 9, independently loaded from stpsf-data-2.0.0
+        STPSF reference data: 2.3.0.
+        Pupils: post-SCIPA, from STPSF reference data 2.3.0.
+        Aberrations: Roman Cycle 9, independently loaded from stpsf-data-2.0.0.
         Roman SIAF: January 21, 2022, bundled with PySIAF 0.24.1
     """
     from galsim._pyfits import pyfits
@@ -998,13 +1057,13 @@ def test_roman_stpsf():
             rtol=0, atol=5.e-5)
 
         # Draw an image of the psf with GalSim using this wcs.
-        # Use pupil_bin=1 to match what STPSF does.
+        # Use pupil_bin=2 to match STPSF's native 1024-pixel pupil grid.
         reference.setCenter(int(position.x), int(position.y))
         boresight = galsim.CelestialCoord(header['V1_RA']*galsim.degrees,
                                           header['V1_DEC']*galsim.degrees)
         wave = header['WAVELEN']*1.e9
         psf = galsim.roman.getPSF(
-            header['SCA'], header['BANDPASS'], SCA_pos=position, pupil_bin=1,
+            header['SCA'], header['BANDPASS'], SCA_pos=position, pupil_bin=2,
             wavelength=wave, wcs=wcs, boresight=boresight,
             telescope_PA=header['V3_PA']*galsim.degrees)
         image = psf.drawImage(bounds=reference.bounds, wcs=wcs, center=position)
