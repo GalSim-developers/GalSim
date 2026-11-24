@@ -1,18 +1,17 @@
-"""Generate Cycle 9 reference images through the normal STPSF WFI interface.
+"""Generate reference images with current STPSF pupils and Cycle 9 aberrations.
 
 Run from the repository root with STPSF and its reference data installed::
 
     STPSF_PATH=/path/to/current-stpsf-data python tests/roman_files/generate_stpsf_psfs.py \
         /path/to/cycle9-stpsf-data
 
-For now we are targeting the Cycle 9 input files, so the final argument is a path
+For now we are retaining the Cycle 9 aberrations, so the final argument is a path
 to that data, which are available from:
 https://stsci.box.com/shared/static/i3ui9gfypnhmu5ocec47ooci2ehwf9xf.gz
-The input directory supplies WFI/wim_zernikes_cycle9.csv and WFI/pupils/*.fits.gz.
+The input directory supplies WFI/wim_zernikes_cycle9.csv. Pupils use the installed
+current STPSF reference data.
 We intentionally don't use any of the reference files in GalSim's share directory.
 
-The archived pupil masks are reflected in y before loading to match the pupil
-orientation expected by current STPSF. The aberration coefficients are not reflected.
 The CSV's numeric columns match the WIM sheet of the bundled 20210204 spreadsheet,
 with repeated detector/wavelength/field-point rows removed.
 
@@ -29,10 +28,10 @@ Requires the WFI optical ordering fixed in STPSF PR 196. Generated with STPSF 2.
 Reference images retain STPSF's native output orientation; no reflection is applied
 to make them agree with GalSim.
 
-The eight reference cases also use STPSF's SIAF distortion helper and POPPY's
-pixel binning. Current WFI.calc_psf assumes post-Cycle-9 pupils include distortion,
-so it no longer calls that helper itself. Use the bundled January 2022 Roman SIAF,
-not a newer calibration, for this legacy comparison. PySIAF also supplies the sky
+The eight reference cases retain STPSF's SIAF distortion helper and POPPY's
+pixel binning to compare GalSim's WCS rendering. Native optical distortion in the
+new pupil masks is present in both calculations. Use the bundled January 2022 Roman SIAF
+for this comparison. PySIAF also supplies the sky
 positions and telescope attitude, independently of GalSim's TAN-SIP implementation.
 
 The cases mix SCAs, bands, chip positions, and wavelengths, including all four
@@ -120,37 +119,23 @@ def convert_cycle9_table(input_path, output_path):
     converted.write(output_path, format='ascii.csv')
 
 
-def make_reference(sca, band, position, wavelength, aberration_path, cycle9_data, work_dir,
-                   aperture, size):
-    """Load Cycle 9 data with STPSF's public input methods and call WFI.calc_psf."""
-    pupil_type = 'F184' if band in ['F184', 'K213'] else 'skinny'
-    pupil_path = cycle9_data/'WFI'/'pupils'/(
-        'RST_WIM_Filter_%s_SCA_%d.fits.gz' % (pupil_type, sca))
-    pupil, pupil_header = fits.getdata(pupil_path, header=True)
-    # STPSF 2.0.0 inverted y before applying the Cycle 9 aberrations:
-    # https://github.com/spacetelescope/stpsf/blob/2.0.0/stpsf/stpsf_core.py#L445-L459
-    # Current STPSF inverts both axes after the aberrations, so adapt the old mask here.
-    pupil_path = work_dir/('pupil_%s_SCA_%d.fits' % (pupil_type, sca))
-    fits.writeto(pupil_path, np.flip(pupil, axis=0), header=pupil_header, overwrite=True)
-
-    image_scale = wavelength * 1.e-9 / (
-        2*pupil.shape[0]*pupil_header['PIXELSCL']) * (180/np.pi) * 3600
-    if aperture is not None:
-        # distort_image defines its output sampling from this mean SIAF scale.
-        # Eight samples per detector pixel permit square-pixel integration below.
-        image_scale = (aperture.XSciScale + aperture.YSciScale)/2/8
-        # Make the PSF a little bigger than our target size so the distortion step
-        # doesn't need data off the edge of the stamp. We'll crop off the extra
-        # padding after warping.
-        padding = 4*8  # 4 original pixels on each side at 8x oversampling.
-        size += 2*padding
+def make_reference(sca, band, position, wavelength, aberration_path, aperture, size):
+    """Use normal STPSF pupil selection, retaining Cycle 9 aberrations for this update."""
     wfi = stpsf.WFI()
     wfi.lock_aberrations(str(aberration_path))
     wfi.detector = 'WFI%02d' % sca
-    # STPSF uses F062/F087/F158 rather than GalSim's historical R062/Z087/H158 names.
-    wfi.filter = 'F'+band[1:]
+    wfi.filter = band
     wfi.detector_position = position
-    wfi.lock_pupil(str(pupil_path))
+    pupil_header = fits.getheader(wfi.pupil)
+    image_scale = wavelength*1.e-9 / (
+        2*pupil_header['NAXIS1']*pupil_header['PUPLSCAL']) * (180/np.pi) * 3600
+    padding = 0
+    if aperture is not None:
+        # Eight samples per detector pixel permit square-pixel integration below.
+        image_scale = (aperture.XSciScale + aperture.YSciScale)/2/8
+        # The distortion warp can sample beyond the requested stamp. Supply a four-pixel
+        # detector margin and crop it after warping, before pixel integration.
+        padding = 4*8
 
     # STPSF adds a detector-specific wavefront-error map to the Zernike aberrations.
     # GalSim's Cycle 9 model uses only the Zernike table, so disable that extra map.
@@ -160,7 +145,7 @@ def make_reference(sca, band, position, wavelength, aberration_path, cycle9_data
     wfi.options['jitter'] = None
     wfi.options['add_ipc'] = False
     wfi.pixelscale = image_scale
-    result = wfi.calc_psf(monochromatic=wavelength * 1.e-9, fov_pixels=size,
+    result = wfi.calc_psf(monochromatic=wavelength * 1.e-9, fov_pixels=size+2*padding,
                           detector_oversample=1, fft_oversample=3)
 
     # The primary image is optical only; detector effects are in separate extensions.
@@ -188,7 +173,7 @@ def make_reference(sca, band, position, wavelength, aberration_path, cycle9_data
     header['BANDPASS'] = band
     header['STPSFVER'] = stpsf.__version__
     header['POPPYVER'] = poppy.__version__
-    header['STPSFDAT'] = (cycle9_data/'version.txt').read_text().strip()
+    header['PUPLDATA'] = (Path(wfi.pupil).parents[2]/'version.txt').read_text().strip()
 
     return image, header
 
@@ -210,13 +195,13 @@ if __name__ == '__main__':
         # Positions are zero-based science pixels.
         cases = [
             (7, 'F184', (2043, 2043), 1842.),  # Chip center, fiducial wavelength.
-            (9, 'J129', (8, 8), 1131.),        # Lower left, blue side of band.
-            (16, 'H158', (4079, 4079), 1774.), # Upper right, red side of band.
-            (18, 'R062', (4079, 8), 620.),     # Lower right, fiducial wavelength.
-            (1, 'Z087', (8, 4079), 977.),      # Upper left, red side of band.
-            (3, 'Y106', (2043, 2043), 927.),   # Chip center, blue side of band.
-            (11, 'W146', (1031, 3027), 1464.), # Off center, near band fiducial.
-            (14, 'K213', (4079, 4079), 2300.), # Upper right, red side of band.
+            (9, 'F129', (8, 8), 1131.),        # Lower left, blue side of band.
+            (16, 'F158', (4079, 4079), 1774.), # Upper right, red side of band.
+            (18, 'F062', (4079, 8), 620.),     # Lower right, fiducial wavelength.
+            (1, 'F087', (8, 4079), 977.),      # Upper left, red side of band.
+            (3, 'F106', (2043, 2043), 927.),   # Chip center, blue side of band.
+            (11, 'F146', (1031, 3027), 1464.), # Off center, near band fiducial.
+            (14, 'F213', (4079, 4079), 2300.), # Upper right, red side of band.
         ]
 
         # Define one nonzero roll independently with PySIAF. getWCS takes the FPA
@@ -231,7 +216,7 @@ if __name__ == '__main__':
             aperture = siaf['WFI%02d_FULL' % sca]
             aperture.set_attitude_matrix(attitude)
             image, header = make_reference(sca, band, position, wavelength, aberration_path,
-                                           args.cycle9_data, work_dir, aperture, 41*8)
+                                           aperture, 41*8)
             x, y = position[0]+1, position[1]+1
             ra, dec = aperture.sci_to_sky(x, y)
             header['FPA_RA'], header['FPA_DEC'], header['FPA_PA'] = fpa_ra, fpa_dec, fpa_pa
@@ -252,7 +237,7 @@ if __name__ == '__main__':
         # of this split is a strong validation of the overall orientation of the profile.
         sca, band, position, wavelength = 8, 'F184', (2043, 2043), 1842.
         image, header = make_reference(sca, band, position, wavelength, aberration_path,
-                                       args.cycle9_data, work_dir, None, 2049)
+                                       None, 2049)
         # Keep the 104-116 degree sector at 350-400 lambda/D used by the spike test,
         # with at least 16 pixels of margin for cubic interpolation. Preserve pixel
         # coordinates relative to the PSF center, which is outside this cutout.
