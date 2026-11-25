@@ -42,9 +42,15 @@ def make_stpsf_2_3_data(data_dir, waves):
                 for wave in waves:
                     for position in range(1, nf+1):
                         # The first three values identify the row; the rest identify Zernike terms.
-                        coefficients = [sca, position, wave]+list(range(4, nz+1))
+                        coefficients = [sca, position, wave, position**2]+list(range(5, nz+1))
+                        if nf == 25:
+                            x = (position-1)%5*1000
+                            y = (position-1)//5*1000
+                        else:
+                            x, y = [(2000, 2000), (0, 0), (4000, 0),
+                                    (0, 4000), (4000, 4000)][position-1]
                         writer.writerow([
-                            sca, position, wave, position, sca]+coefficients)
+                            sca, position, wave, x, y]+coefficients)
 
     pupil_dir = data_dir/'WFI'/'pupils'
     pupil_dir.mkdir(exist_ok=True)
@@ -231,16 +237,16 @@ def test_download_roman():
     installed_version = '2.3.0 2.2.0'
 
     # Don't overwrite the normal share/roman contents.
+    roman_dir = root/'normal-share'/'roman'
     with mock.patch.object(download_roman, 'share_dir', str(root/'normal-share')):
         remove_handler()
         download_roman.main(['--dir', str(installed),
                              '--stpsf-2.3-dir', str(data_dir_2_3),
-                             '--stpsf-2.2-dir', str(data_dir_2_2), '-v1'])
+                             '--stpsf-2.2-dir', str(data_dir_2_2), '-v1', '-q'])
         logger = logging.getLogger('galsim')
         assert logger.level == logging.WARNING
-        link = root/'normal-share'/'roman'
-        assert link.is_symlink()
-        assert link.resolve() == installed.resolve()
+        assert roman_dir.is_symlink()
+        assert roman_dir.resolve() == installed.resolve()
 
         # Check that all the expected files are installed.
         version_file = installed/'version.txt'
@@ -324,7 +330,10 @@ def test_roman_download_links():
     (alternate/'version.txt').write_text('2.3.0 2.2.0\n')
     normal_share = root/'normal-share'
     roman = normal_share/'roman'
-    roman.unlink(missing_ok=True)
+    if roman.is_symlink():
+        roman.unlink()
+    elif roman.exists():
+        shutil.rmtree(roman)
     logger = logging.getLogger('galsim')
 
     with mock.patch.object(download_roman, 'share_dir', str(normal_share)):
@@ -420,16 +429,45 @@ def test_convert_aberrations():
             np.testing.assert_array_equal(data['waves'], [1000., 1500.])
             for sca in range(1, 19):
                 for position in range(1, nf+1):
+                    if nf == 25:
+                        x = (position-1)%5*1000
+                        y = (position-1)//5*1000
+                    else:
+                        x, y = [(2000, 2000), (0, 0), (4000, 0),
+                                (0, 4000), (4000, 4000)][position-1]
                     np.testing.assert_array_equal(
-                        positions[sca-1, position-1], [position+1, sca+1])
+                        positions[sca-1, position-1], [x+1, y+1])
                     for index, wave in enumerate([1000., 1500.]):
-                        expected = [sca, position, wave]+list(range(4, nz+1))
+                        expected = [sca, position, wave, position**2]+list(range(5, nz+1))
                         np.testing.assert_array_equal(
                             coefficients[sca-1, position-1, index, 1:], expected)
             assert data['units'] == 'm'
             assert data['bandpass'] == output_band
             assert data['data_version'] == '2.3.0'
             assert data['source'] == str(data_dir.resolve())
+
+    # Compare our thin-plate splite fit to what scipy's RBFInterpolator does.
+    # It should give the same answers both in the grid and outside it.
+    from scipy.interpolate import RBFInterpolator
+    from galsim.roman import n_pix, roman_psfs
+    with np.load(output_dir/'Roman_postSCIPA_aberrations_F062.npz') as data:
+        centers = (data['positions'][6]-(n_pix+1)/2)/n_pix
+        reference = RBFInterpolator(centers, data['coefficients'][6],
+                                    kernel='thin_plate_spline', smoothing=0.01, degree=1)
+        for query in [galsim.PositionD(1, 1), galsim.PositionD(1789, 2345),
+                      galsim.PositionD(4200, 4200)]:
+            actual = roman_psfs._interp_aberrations(data['interpolants'][6], centers, query)
+            normalized = (np.array([[query.x, query.y]])-(n_pix+1)/2)/n_pix
+            np.testing.assert_allclose(actual, reference(normalized)[0], rtol=1.e-12, atol=1.e-12)
+
+    # The grism/prism quadratic recovers all five samples at both wavelengths through Z45.
+    for band in ['Grism0', 'Grism1', 'Prism']:
+        with np.load(output_dir/f'Roman_postSCIPA_aberrations_{band}.npz') as data:
+            centers = (data['positions'][6]-(n_pix+1)/2)/n_pix
+            for row, position in zip(data['coefficients'][6], data['positions'][6]):
+                actual = roman_psfs._interp_aberrations(
+                    data['interpolants'][6], centers, galsim.PositionD(*position))
+                np.testing.assert_allclose(actual[:, 4:], row[:, 4:], rtol=1.e-12, atol=1.e-12)
 
     # Incompatible reference-data versions are rejected before overwriting output.
     before = filename.read_bytes()
@@ -515,23 +553,30 @@ def test_convert_highres_pupils():
 
 @timer
 def test_missing_roman_data():
-    """Missing Roman PSF data should explain how to install the required data.
+    """Missing or obsolete Roman PSF data should explain how to install the required data.
     """
     # Functions in the roman module that need the stpsf-data give an error that explains
     # how to download the data.
     import galsim.roman
-    root = Path('output')
+    root = Path('output')/'missing-share'
     with mock.patch.object(galsim.meta_data, 'share_dir', str(root)):
-        galsim.roman.roman_psfs._make_aperture.clear()
         with assert_raises(OSError) as error:
             galsim.roman.getPSF(1, 'H158', wavelength=1500.)
+        assert 'not installed' in str(error.exception)
         assert 'galsim_download_roman' in str(error.exception)
 
-        # A missing high-resolution FITS file also reports the installation command.
+    # An existing installation with an old version gives an update message.
+    root = Path('output')/'obsolete'
+    roman_dir = root/'roman'
+    roman_dir.mkdir(parents=True, exist_ok=True)
+    version_file = roman_dir/'version.txt'
+    version_file.write_text('2.2.0\n')
+    with mock.patch.object(galsim.meta_data, 'share_dir', str(root)):
         with assert_raises(OSError) as error:
-            galsim.roman.getPSF(1, 'H158', wavelength=1500., pupil_bin=1)
-        assert 'RST_HighresPupil_F158_WFI01.fits.gz' in str(error.exception)
-        assert 'galsim_download_roman' in str(error.exception)
+            galsim.roman.getPSF(1, 'H158', wavelength=1500.)
+        assert 'installed: 2.2.0' in str(error.exception)
+        assert 'required: 2.3.0 2.2.0' in str(error.exception)
+        assert 'galsim_download_roman to update' in str(error.exception)
 
 
 if __name__ == '__main__':

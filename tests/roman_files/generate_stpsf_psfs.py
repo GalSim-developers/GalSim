@@ -1,32 +1,13 @@
-"""Generate reference images with current STPSF pupils and Cycle 9 aberrations.
+"""Generate Roman PSF references using current STPSF pupils and aberrations.
 
 Run from the repository root with STPSF and its reference data installed::
 
-    STPSF_PATH=/path/to/current-stpsf-data python tests/roman_files/generate_stpsf_psfs.py \
-        /path/to/cycle9-stpsf-data
+    STPSF_PATH=/path/to/current-stpsf-data python tests/roman_files/generate_stpsf_psfs.py
 
-For now we are retaining the Cycle 9 aberrations, so the final argument is a path
-to that data, which are available from:
-https://stsci.box.com/shared/static/i3ui9gfypnhmu5ocec47ooci2ehwf9xf.gz
-The input directory supplies WFI/wim_zernikes_cycle9.csv. Pupils use the installed
-current STPSF reference data.
-We intentionally don't use any of the reference files in GalSim's share directory.
-
-The CSV's numeric columns match the WIM sheet of the bundled 20210204 spreadsheet,
-with repeated detector/wavelength/field-point rows removed.
-
-Current STPSF requires a different CSV schema. The adapter below changes only column
-names, position units/conventions, and waves to meters; it retains every detector,
-field point, wavelength, and original coefficient sign. The position axis signs follow
-WebbPSF's original Cycle 9 loader, with the origin placed at the zero-based center
-of the cropped science image (2043.5, 2043.5):
-https://github.com/spacetelescope/webbpsf/blob/v1.2.1/webbpsf/roman.py
-
-STPSF performs field/wavelength interpolation, omits piston/tip/tilt, constructs the
-phase, and propagates the PSF. No GalSim code or mocked optical methods are used.
-Requires the WFI optical ordering fixed in STPSF PR 196. Generated with STPSF 2.3.1.
-Reference images retain STPSF's native output orientation; no reflection is applied
-to make them agree with GalSim.
+Pupils and aberrations use STPSF reference data 2.3.0. STPSF performs its own
+field/wavelength interpolation and pupil selection. No GalSim products or optical
+method mocks are used. High-frequency OPD is excluded because GalSim does not yet
+include that component. Reference images retain STPSF's native output orientation.
 
 The eight reference cases retain STPSF's SIAF distortion helper and POPPY's
 pixel binning to compare GalSim's WCS rendering. Native optical distortion in the
@@ -45,11 +26,9 @@ It is used only to compare the spike directions, retaining normal STPSF phase ha
 
 import argparse
 from pathlib import Path
-from tempfile import TemporaryDirectory
 
 import astropy.units as u
 from astropy.io import fits
-from astropy.table import Table
 import numpy as np
 import poppy
 import pysiaf
@@ -102,27 +81,10 @@ def unclipped_zernike_opd(self, wave):
     return opd
 
 
-def convert_cycle9_table(input_path, output_path):
-    """Translate the complete original Cycle 9 CSV into current STPSF's input schema."""
-    original = Table.read(input_path, format='ascii.csv')
-    converted = Table()
-    converted['sca'] = original['sca']
-    converted['fov'] = original['field_point']
-    converted['wave'] = original['wavelength'] * 1000  # microns -> nm
-    # Use zero-based positions on the 4088-pixel science image. The FPA-to-science
-    # axis signs follow the original loader; the geometric center is now 2043.5.
-    converted['SCI_X'] = 2043.5 - original['local_x']*100
-    converted['SCI_Y'] = 2043.5 + original['local_y']*100
-    for j in range(1, 23):
-        # Convert coefficients in waves to OPD in meters; the original wavelength is in microns.
-        converted['Z%d' % j] = original['Z%d' % j] * original['wavelength'] * 1.e-6
-    converted.write(output_path, format='ascii.csv')
-
-
-def make_reference(sca, band, position, wavelength, aberration_path, aperture, size):
-    """Use normal STPSF pupil selection, retaining Cycle 9 aberrations for this update."""
+def make_reference(sca, band, position, wavelength, aperture, size):
+    """Use normal STPSF pupil and aberration selection.
+    """
     wfi = stpsf.WFI()
-    wfi.lock_aberrations(str(aberration_path))
     wfi.detector = 'WFI%02d' % sca
     wfi.filter = band
     wfi.detector_position = position
@@ -138,9 +100,13 @@ def make_reference(sca, band, position, wavelength, aberration_path, aperture, s
         padding = 4*8
 
     # STPSF adds a detector-specific wavefront-error map to the Zernike aberrations.
-    # GalSim's Cycle 9 model uses only the Zernike table, so disable that extra map.
+    # GalSim currently uses only the Zernike table, so disable that extra map.
     # The public pupilopd setter rejects assignments after a detector is selected, so
     # update the private attribute directly.
+    # Note: The extra wavefront map changes the image by <1% in L2 norm of the difference,
+    # and the size by <5e-4 in YJH bands. It's a bit more in bluer bands, but still small.
+    # It does change some micro features of the image, so our tests that the images match
+    # at each pixel fail if we don't disable it here.
     wfi._pupilopd = None
     wfi.options['jitter'] = None
     wfi.options['add_ipc'] = False
@@ -173,6 +139,7 @@ def make_reference(sca, band, position, wavelength, aberration_path, aperture, s
     header['BANDPASS'] = band
     header['STPSFVER'] = stpsf.__version__
     header['POPPYVER'] = poppy.__version__
+    header['ABERDATA'] = (Path(stpsf.utils.get_stpsf_data_path())/'version.txt').read_text().strip()
     header['PUPLDATA'] = (Path(wfi.pupil).parents[2]/'version.txt').read_text().strip()
 
     return image, header
@@ -180,16 +147,13 @@ def make_reference(sca, band, position, wavelength, aberration_path, aperture, s
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('cycle9_data', type=Path, help='Archived STPSF 2.0.0 reference-data directory')
     args = parser.parse_args()
     if poppy_clips_phase():
         poppy.ZernikeWFE.get_opd = unclipped_zernike_opd
     assert not poppy_clips_phase()
     references = []
-    with TemporaryDirectory() as directory:
-        work_dir = Path(directory)
-        aberration_path = work_dir / 'cycle9.csv'
-        convert_cycle9_table(args.cycle9_data/'WFI'/'wim_zernikes_cycle9.csv', aberration_path)
+
+    if True:
         # Test at 8 points in the focal plane across different SCAs, filters, position
         # on the sensor, and wavelength relative to the band fiducial.
         # Positions are zero-based science pixels.
@@ -215,7 +179,7 @@ if __name__ == '__main__':
         for sca, band, position, wavelength in cases:
             aperture = siaf['WFI%02d_FULL' % sca]
             aperture.set_attitude_matrix(attitude)
-            image, header = make_reference(sca, band, position, wavelength, aberration_path,
+            image, header = make_reference(sca, band, position, wavelength,
                                            aperture, 41*8)
             x, y = position[0]+1, position[1]+1
             ra, dec = aperture.sci_to_sky(x, y)
@@ -236,7 +200,7 @@ if __name__ == '__main__':
         # since one of the diffraction spikes visibly splits into two lines, so the position
         # of this split is a strong validation of the overall orientation of the profile.
         sca, band, position, wavelength = 8, 'F184', (2043, 2043), 1842.
-        image, header = make_reference(sca, band, position, wavelength, aberration_path,
+        image, header = make_reference(sca, band, position, wavelength,
                                        None, 2049)
         # Keep the 104-116 degree sector at 350-400 lambda/D used by the spike test,
         # with at least 16 pixels of margin for cubic interpolation. Preserve pixel
@@ -245,11 +209,11 @@ if __name__ == '__main__':
         header['GS_XMIN'] = 639-center
         header['GS_YMIN'] = 1650-center
         image = image[1650:1840, 639:869]
-        spike_filename = Path(__file__).with_name('stpsf_cycle9_spikes.fits')
+        spike_filename = Path(__file__).with_name('stpsf_spikes.fits')
         fits.PrimaryHDU(image.astype(np.float32), header=header).writeto(
             spike_filename, overwrite=True)
         print('Wrote', spike_filename)
 
-    filename = Path(__file__).with_name('stpsf_cycle9_psfs.fits')
+    filename = Path(__file__).with_name('stpsf_psfs.fits')
     fits.HDUList(references).writeto(filename, overwrite=True)
     print('Wrote', filename)
