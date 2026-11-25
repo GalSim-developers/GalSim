@@ -404,8 +404,8 @@ class Aperture:
         else:
             # If self._pupil_plane_scale is not set yet, then figure it out from the distance
             # of the farthest illuminated pixel from the image center and the aperture diameter.
-            # below is essentially np.linspace(-0.5, 0.5, self._npix)
-            u = np.fft.fftshift(np.fft.fftfreq(self._npix))
+            # Center the pixel coordinates on the true center of the supplied image.
+            u = np.fft.fftshift(np.fft.fftfreq(self._npix)) + 0.5/self._npix
             u, v = np.meshgrid(u, u)
             r = np.hypot(u, v)
             rmax_illum = np.max(r*(self._pupil_plane_im.array > 0))
@@ -563,10 +563,7 @@ class Aperture:
         """Unit-disk normalized pupil plane coordinate as a complex number:
         (x, y) => x + 1j * y.
         """
-        self._illuminated
-        u = np.fft.fftshift(np.fft.fftfreq(self._npix, self.diam/self._pupil_plane_size/2.0))
-        u, v = np.meshgrid(u, u)
-        return u + 1j * v
+        return (self.u + 1j*self.v) * (2./self.diam)
 
     @lazy_property
     def _uv(self):
@@ -574,7 +571,9 @@ class Aperture:
             # Need this check, since `_uv` is used by `_illuminated`, so need to make sure we
             # don't have an infinite loop.
             self._illuminated
+        # Center the pixel coordinates on the true center of the image.
         u = np.fft.fftshift(np.fft.fftfreq(self._npix, 1./self._pupil_plane_size))
+        u += 0.5*self._pupil_plane_scale
         u, v =  np.meshgrid(u, u)
         return u, v
 
