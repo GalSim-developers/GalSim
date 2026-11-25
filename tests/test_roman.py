@@ -1020,12 +1020,12 @@ def test_roman_diffraction_spikes():
     galsim_profile = map_coordinates(galsim_image.array, [y, x], order=3).mean(axis=0)
 
     # Find peaks in the cross section of the spike on both images and verify that they
-    # appear at the same angles on both to 0.1 degree tolerance.
+    # appear at the same angles on both to 0.02 degree tolerance.
     stpsf_peaks = find_peaks(stpsf_profile, prominence=0.1*stpsf_profile.max(), distance=50)[0]
     galsim_peaks = find_peaks(galsim_profile, prominence=0.1*galsim_profile.max(), distance=50)[0]
     assert len(stpsf_peaks) == 2
     assert len(galsim_peaks) == 2
-    np.testing.assert_allclose(angles[galsim_peaks], angles[stpsf_peaks], rtol=0, atol=0.1)
+    np.testing.assert_allclose(angles[galsim_peaks], angles[stpsf_peaks], rtol=0, atol=0.02)
 
 
 @timer
@@ -1092,7 +1092,7 @@ def test_roman_stpsf():
         # of the tabulated aberrations, as well as image sampling and distortion.
         # Compare individual pixel values, with a small absolute floor near diffraction minima.
         # Both images have unit total flux.
-        np.testing.assert_allclose(image.array, reference.array, rtol=0.05, atol=5.e-5)
+        np.testing.assert_allclose(image.array, reference.array, rtol=0.03, atol=3.e-5)
 
 
 @timer
