@@ -44,6 +44,8 @@ New Features
 Performance Improvements
 ------------------------
 
+- Use the true center of generated and imported pupil plane masks rather than the integer
+  center. For even-sized images, this led to a small asymmetry.
 
 Bug Fixes
 ---------
