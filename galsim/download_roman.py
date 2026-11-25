@@ -72,6 +72,7 @@ def convert_aberrations(data_info, output_dir, logger):
     """Convert the data in the csv file to binary npz format.
     """
     from .roman import n_pix
+    from .roman.roman_psfs import _aberration_basis
 
     tables = [(band, 25, 210) for band in im_filters]
     tables += [(band, 5, 45) for band in spec_filters_ab]
@@ -112,25 +113,81 @@ def convert_aberrations(data_info, output_dir, logger):
                     coefficients[sca-1, i, j, 1:] = [
                         float(row[f'Z{j}']) for j in range(1, n_zernike+1)]
 
-        # Solve for a polynomial of (x,y) for each Zernike and wavelength.
+        # Solve the interpolating functions for each Zernike coefficient using coordinates
+        # scaled by the chip width. There is a separate fit for each filter and SCA.
         fit_positions = (positions-(n_pix+1)/2)/n_pix
-        n_terms = 5 if n_field == 5 else 10
-        polynomials = []
+        interpolants = []
         for samples, sca_positions in zip(coefficients, fit_positions):
-            x, y = sca_positions.T
-            if n_terms == 5:
-                basis = np.column_stack((np.ones(len(x)), x, y, x*y, x*x+y*y))
-            else:
-                basis = np.column_stack([x**(degree-j)*y**j for degree in range(4)
-                                         for j in range(degree+1)])
+            basis = _aberration_basis(sca_positions[:, 0], sca_positions[:, 1], sca_positions)
             values = samples.reshape(len(samples), -1)
-            solution = np.linalg.lstsq(basis, values, rcond=None)[0]
-            polynomials.append(solution.reshape(n_terms, *samples.shape[1:]))
+            if n_field == 5:
+                # The prism and grism only have 5 samples. For these, we use a quadratic fit
+                # omitting the x^2-y^2 term.
+                solution = np.linalg.lstsq(basis, values, rcond=None)[0]
+            else:
+                # The rest have 25 samples in a 5x5 grid.
+                # We tried a number of interpolation schemes using the total OPD error
+                # from holding out one sample at a time and using the rest to predict it.
+                # The best in terms of minimum rms OPD prediction error was a thin-plate spline.
+                #
+                # A thin-plate spline fits a surface like a thin elastic sheet, penalizing
+                # bending while leaving an affine surface (a plane) unpenalized. Unlike a
+                # typical bicubic spline on a rectangular grid, it uses radial functions
+                # centered on the actual sample positions:
+                #   f(x,y) = sum_i w_i phi(|(x,y)-(x_i,y_i)|) + b0 + bx*x + by*y,
+                # where phi(r) = r^2 log(r), with phi(0)=0. Each sample contributes to
+                # the whole surface, without choosing separate spline knots along x and y.
+                # The surface has continuous first derivatives everywhere, and the second
+                # derivatives are continuous everywhere except at the sample locations where
+                # they have logarithmic singularities.
+                #
+                # Solve for the weights w_i, b_i.
+                # The basis returned from _aberration_basis (defined in roman_psfs.py)
+                # is [K P], where K contains the radial function evaluated at each point and
+                # P has the affine part. The columns of K correspond to the 25 centers around
+                # which the radial basis is constructed. The rows are the 25 sample points.
+                #
+                # The exact equation with no smoothing would be:
+                # [K P] [w] = [d]
+                #       [b]
+                # where d are the values given for the samples at each point.
+                #
+                # This is only 25 equations for 28 unknowns, so we add three more equations:
+                # sum_i w_i = sum_i w_i x_i = sum_i w_i y_i = 0.
+                # These are the standard side conditions for a thin-plate spline. Together
+                # with the sample equations, they determine the 28 coefficients uniquely.
+                #
+                # In terms of the matrix equation, this becomes:
+                # [K   P] [w] = [d]
+                # [P.T 0] [b]   [0]
+                #
+                # Finally, we add some smoothing by adding a small multiple of I to the
+                # upper-left block.
+                # [K + sI  P] [w] = [d]
+                # [ P.T    0] [b]   [0]
+                #
+                # This is a regularization that penalizes the total integrated squared curvature
+                # in the final surface. Essentially, it allows a tradeoff of small errors at each
+                # sample location in exchange for less bending. Formally, it minimizes
+                #
+                # Sum_i (f(x_i,y_i) - d_i)^2 + s w.T K w
+                #
+                # The value 0.01 was selected using the held-out total OPD prediction described
+                # above.
+                # See scipy.interpolate.RBFInterpolator for this system and kernel.
+                s = 0.01  # Smoothing amplitude.
+                matrix = np.zeros((n_field+3, n_field+3))
+                matrix[:n_field] = basis
+                matrix[:n_field, :n_field] += s * np.eye(n_field)
+                matrix[n_field:, :n_field] = basis[:, -3:].T
+                rhs = np.concatenate((values, np.zeros((3, values.shape[1]))))
+                solution = np.linalg.solve(matrix, rhs)
+            interpolants.append(solution.reshape(len(solution), *samples.shape[1:]))
 
         band = band.capitalize()
         destination = output_dir/f'Roman_postSCIPA_aberrations_{band}.npz'
         np.savez_compressed(destination, coefficients=coefficients, positions=positions,
-                            polynomials=np.array(polynomials), waves=waves, bandpass=band,
+                            interpolants=np.array(interpolants), waves=waves, bandpass=band,
                             units='m', data_version=version, source=source_location)
         info['filenames'].append(destination.name)
 
