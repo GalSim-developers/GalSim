@@ -20,6 +20,7 @@
 import argparse
 import csv
 import hashlib
+import json
 from pathlib import Path
 import shutil
 import sys
@@ -43,32 +44,48 @@ im_filters = ['F062', 'F087', 'F106', 'F129', 'F146', 'F158', 'F184', 'F213']
 spec_filters = ['Grism', 'Prism']
 spec_filters_ab = ['GRISM0', 'GRISM1', 'PRISM']  # Aberrations are different for 0th and 1st order
 data_info = {
-    '2.3.0': {
-        'url': 'https://stsci.box.com/shared/static/6bddlzcocmty1fsvfgpxrbo2s836z90j.gz',
-        'sha256': 'c1bcaacea472b424795ae8b202ade2a330328ee01bc2de1f8d0030a4b14e7431',
-        'sources': ['version.txt'] +
-            # pupil planes, 25 per sca (not full resolution -- pupil_bin >= 2)
-            [f'WFI/pupils/RST_WFI_pupil_{band}_WFI{sca:02d}_allfieldpoints.fits.gz'
-             for  band in im_filters+spec_filters for sca in range(1, 19)] +
-            # aberrations at 25 locations per sca
-            [f'WFI/aberrations/{band}_25fields_zernike_Z210_multiwavelength.csv'
-             for band in im_filters] +
-            [f'WFI/aberrations/{band}_5fields_zernike_Z45_multiwavelength.csv'
-             for band in spec_filters_ab],
+    'stpsf_data': {
+        '2.3.0': {
+            'url': 'https://stsci.box.com/shared/static/6bddlzcocmty1fsvfgpxrbo2s836z90j.gz',
+            'sha256': 'c1bcaacea472b424795ae8b202ade2a330328ee01bc2de1f8d0030a4b14e7431',
+            'sources': ['version.txt'] +
+                # pupil planes, 25 per sca (not full resolution -- pupil_bin >= 2)
+                [f'WFI/pupils/RST_WFI_pupil_{band}_WFI{sca:02d}_allfieldpoints.fits.gz'
+                for  band in im_filters+spec_filters for sca in range(1, 19)] +
+                # aberrations at 25 locations per sca
+                [f'WFI/aberrations/{band}_25fields_zernike_Z210_multiwavelength.csv'
+                for band in im_filters] +
+                [f'WFI/aberrations/{band}_5fields_zernike_Z45_multiwavelength.csv'
+                for band in spec_filters_ab] +
+                [f'WFI/filters/WFI{sca:02d}/{band}_throughput.fits'
+                for band in im_filters+spec_filters_ab for sca in range(1, 19)],
+        },
+        '2.2.0': {
+            'url': 'https://stsci.box.com/shared/static/mjst9j056ibf2uph4gxy8qxmi89tjzwk.gz',
+            'sha256': 'bbdfbe7c5aa7ee7fdb60efed13720ba3e0619c976b77aa0d63941dd59a4b6a98',
+            'sources': ['version.txt'] +
+                # pupil planes at full resolution, but only at the centers of the scas.
+                [f'WFI/pupils/RST_WIM_Filter_{band}_WFI{sca:02d}.fits.gz'
+                for band in im_filters for sca in range(1, 19)] +
+                [f'WFI/pupils/RST_WSM_{spec}_{spec.lower()}_WFI{sca:02d}.fits.gz'
+                for spec in spec_filters for sca in range(1, 19)]
+        },
     },
-    '2.2.0': {
-        'url': 'https://stsci.box.com/shared/static/mjst9j056ibf2uph4gxy8qxmi89tjzwk.gz',
-        'sha256': 'bbdfbe7c5aa7ee7fdb60efed13720ba3e0619c976b77aa0d63941dd59a4b6a98',
-        'sources': ['version.txt'] +
-            # pupil planes at full resolution, but only at the centers of the scas.
-            [f'WFI/pupils/RST_WIM_Filter_{band}_WFI{sca:02d}.fits.gz'
-             for band in im_filters for sca in range(1, 19)] +
-            [f'WFI/pupils/RST_WSM_{spec}_{spec.lower()}_WFI{sca:02d}.fits.gz'
-             for spec in spec_filters for sca in range(1, 19)]
+    'technical_data': {
+        # The collecting area isn't included in the stpsf data files, but it is derivable from
+        # data on the official NASA technical info page.
+        'effective_area_url': (
+            'https://raw.githubusercontent.com/RomanSpaceTelescope/roman-technical-information/'
+            '14a9b0c98b0da723d0f2e4c6277956183c1fdd06/roman_technical_information/data/'
+            'WideFieldInstrument/Imaging/EffectiveAreas/Roman_effarea_v8_SCA01_20240301.ecsv'
+        ),
     },
+    # The convert functions will populate this with our complete list of files installed into
+    # the appropriate share/roman directory.
+    'filenames': []
 }
 
-def convert_aberrations(data_info, output_dir, logger):
+def convert_aberrations(data_info, output_dir, constants, logger):
     """Convert the data in the csv file to binary npz format.
     """
     from .roman import n_pix
@@ -76,7 +93,7 @@ def convert_aberrations(data_info, output_dir, logger):
 
     tables = [(band, 25, 210) for band in im_filters]
     tables += [(band, 5, 45) for band in spec_filters_ab]
-    info = data_info['2.3.0']
+    info = data_info['stpsf_data']['2.3.0']
     data_dir = info['data_dir']
     logger.info('Converting Roman aberration tables from %s' % data_dir)
     source_location = str(data_dir.resolve()) if info['dir'] is not None else info['url']
@@ -189,13 +206,13 @@ def convert_aberrations(data_info, output_dir, logger):
         np.savez_compressed(destination, coefficients=coefficients, positions=positions,
                             interpolants=np.array(interpolants), waves=waves, bandpass=band,
                             units='m', data_version=version, source=source_location)
-        info['filenames'].append(destination.name)
+        data_info['filenames'].append(destination.name)
 
 
-def convert_pupils(data_info, output_dir, logger):
+def convert_pupils(data_info, output_dir, constants, logger):
     """Convert the pupil masks to compressed npz files separated by band and sca.
     """
-    info = data_info['2.3.0']
+    info = data_info['stpsf_data']['2.3.0']
     data_dir = info['data_dir']
     logger.info('Converting Roman pupil planes from %s' % data_dir)
     source_location = str(data_dir.resolve()) if info['dir'] is not None else info['url']
@@ -214,13 +231,13 @@ def convert_pupils(data_info, output_dir, logger):
                 destination = output_dir/f'Roman_pupils_{band}_SCA{sca:02d}.npz'
                 np.savez_compressed(destination, **planes, pupil_plane_scale=scale,
                                     data_version=version, source=source_location)
-                info['filenames'].append(destination.name)
+                data_info['filenames'].append(destination.name)
 
 
-def convert_highres_pupils(data_info, output_dir, logger):
+def convert_highres_pupils(data_info, output_dir, constants, logger):
     """Stage high-resolution pupils with standardized filenames.
     """
-    info = data_info['2.2.0']
+    info = data_info['stpsf_data']['2.2.0']
     data_dir = info['data_dir']
     logger.info('Preparing high-resolution Roman pupil planes from %s' % data_dir)
     version = (data_dir/'version.txt').read_text().strip()
@@ -238,7 +255,67 @@ def convert_highres_pupils(data_info, output_dir, logger):
             shutil.move(data_dir/source, output_dir/name)
         else:
             shutil.copyfile(data_dir/source, output_dir/name)
-        info['filenames'].append(name)
+        data_info['filenames'].append(name)
+
+
+def convert_throughputs(data_info, output_dir, constants, logger):
+    """Store the detector throughput information and derive their collecting-area normalization.
+    """
+    info = data_info['stpsf_data']['2.3.0']
+    source_dir = info['data_dir']/'WFI'/'filters'
+    logger.info('Converting Roman throughputs from %s' % source_dir)
+    bands = {}
+    for band in im_filters+spec_filters_ab:
+        # The provided filter curves have wavelength in Angstroms and dimensionless throughput
+        # (not the effective area that they used to provide in m^2).
+        data = [pyfits.getdata(source_dir/f'WFI{sca:02d}'/f'{band}_throughput.fits', 1)
+                for sca in range(1, 19)]
+        band = band.capitalize()
+        for sca, sca_data in enumerate(data, 1):
+            bands[f'{band}_{sca}'] = np.vstack(
+                [sca_data['WAVELENGTH']/10, sca_data['THROUGHPUT']])
+
+        # We also compute a single mean throughput curve for when users don't provide an SCA
+        # to getBandpasses(). The provided curves don't quite all have the same wavelength range
+        # so we align them all to a common range by padding zeros at the ends where necessary
+        # (and some interior zeros for GRISM0).
+        waves = np.unique(np.concatenate([samples['WAVELENGTH'] for samples in data]))
+        throughputs = [np.interp(waves, samples['WAVELENGTH'], samples['THROUGHPUT'],
+                                 left=0, right=0) for samples in data]
+        bands[band] = np.vstack([waves/10, np.mean(throughputs, axis=0)])
+    destination = output_dir/'Roman_throughputs.npz'
+    np.savez_compressed(destination, **bands)
+    data_info['filenames'].append(destination.name)
+
+    # They don't seem to provide the effective collecting area anywhere, so we calculate it
+    # by comparing one of the throughput curves to the effective area curve they provide as
+    # part of their technical information. I verified that all bands and all SCAs give the
+    # same ratio, so the choice of F158, SCA 1 is arbitrary.
+    url = data_info['technical_data']['effective_area_url']
+    logger.info('Reading the Roman effective-area reference from %s' % url)
+    with urlopen(url) as stream:
+        rows = (line.decode('ascii') for line in stream if not line.startswith(b'#'))
+        reference = np.genfromtxt(rows, delimiter=',', names=True)
+    waves, throughput = bands['F158_1']
+    # On this page, the wavelengths are in um, not A or nm. Go figure.
+    # The units of the effective area are m^2.
+    effective_area = np.interp(waves/1000, reference['Wave'], reference['F158'])
+    peak = np.argmax(throughput)
+    area = effective_area[peak]/throughput[peak]
+    # Sanity check that the two curves agree after accounting for this factor.
+    if not area > 0 or not np.allclose(effective_area, area*throughput, rtol=1.e-10, atol=1.e-12):
+        raise ValueError('The SCA 1 F158 throughput and effective-area tables disagree.')
+    # Save this in cm^2 to match our documented API.
+    constants['collecting_area'] = round(area*1.e4, 6)
+
+
+def write_constants(data_info, output_dir, constants, logger):
+    """Write the constants collected during conversion.
+    """
+    logger.info('Saving constants in roman_constants.json')
+    destination = output_dir/'roman_constants.json'
+    destination.write_text(json.dumps(constants, indent=2)+'\n')
+    data_info['filenames'].append(destination.name)
 
 
 def parse_args(command_args):
@@ -366,11 +443,8 @@ def download_roman(args, logger):
         3. RST_HighresPupil_{band}_WFI{sca}.fits.gz
            are high-resolution pupil plane mask for each filter at the center of each SCA
     """
-    installed_version = ' '.join(data_info.keys())
-
-    # Check if we have a local version or if we need to download.
-    data_info['2.3.0']['dir'] = args.stpsf_2_3_dir
-    data_info['2.2.0']['dir'] = args.stpsf_2_2_dir
+    stpsf_data = data_info['stpsf_data']
+    installed_version = ' '.join(stpsf_data)
     destination = args.dir.expanduser() if args.dir is not None else Path(share_dir)/'roman'
 
     # Check for a dysfunctional dir specification.
@@ -399,28 +473,32 @@ def download_roman(args, logger):
 
         # Download the data or reuse the existing data.
         # Either way, the data will be in data_dir for further processing.
-        for version, info in data_info.items():
+        stpsf_data['2.3.0']['dir'] = args.stpsf_2_3_dir
+        stpsf_data['2.2.0']['dir'] = args.stpsf_2_2_dir
+        for version, info in stpsf_data.items():
             if info['dir'] is not None:
                 info['dir'] = info['dir'].expanduser()
             info['data_dir'] = _download_data(version, info, work_dir,
                                               args.quiet or args.force, logger)
             if info['data_dir'] is None:
                 return
-            info['filenames'] = []  # These will be the files installed in share/roman
 
         # Process the files we care about:
         converted = work_dir/'converted'
-        convert_aberrations(data_info, converted, logger)
-        convert_pupils(data_info, converted, logger)
-        convert_highres_pupils(data_info, converted, logger)
+        constants = {}
+        data_info['filenames'] = []
+        convert_aberrations(data_info, converted, constants, logger)
+        convert_pupils(data_info, converted, constants, logger)
+        convert_throughputs(data_info, converted, constants, logger)
+        convert_highres_pupils(data_info, converted, constants, logger)
+        write_constants(data_info, converted, constants, logger)
 
         # Move all processed files to the GalSim share directory.
         destination.mkdir(parents=True, exist_ok=True)
         # Remove any existing version_file, so its existence marks a successful install.
         version_file.unlink(missing_ok=True)
-        for info in data_info.values():
-            for name in info['filenames']:
-                shutil.move(converted/name, destination/name)
+        for name in data_info['filenames']:
+            shutil.move(converted/name, destination/name)
         # Now write the sentinel file to indicate the installation is complete.
         version_file.write_text(installed_version+'\n')
 

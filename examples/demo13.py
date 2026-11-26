@@ -115,7 +115,7 @@ def main(argv):
     # diameter and (since we didn't use any keyword arguments to modify this) using the typical
     # exposure time for Roman images.  By default, this routine truncates the parts of the
     # bandpasses that are near 0 at the edges, and thins them by the default amount.
-    roman_filters = roman.getBandpasses(AB_zeropoint=True)
+    roman_filters = roman.getBandpasses(AB_zeropoint=True, SCA=use_SCA)
     logger.debug('Read in Roman imaging filters.')
 
     # Get the names of the ones we will use here.
@@ -124,7 +124,7 @@ def main(argv):
 
     # We'll use this one for our flux normalization of stars, so we'll need this regardless of
     # which bandpass we are simulating.
-    y_bandpass = roman_filters['Y106']
+    y_bandpass = roman.getBandpass('Y106')
 
     # Note: This example uses both the I<23.5 and I<25.2 COSMOS catalogs to try to better span
     #       a range from bigger, bright galaxies to fainter ones.  We also dilate and magnify

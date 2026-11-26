@@ -491,6 +491,38 @@ def test_roman_bandpass():
     for key in nozp_bp:
         assert nozp_bp[key].zeropoint is None
 
+    # The default behavior is to give a single bandpass for the whole focal plane, but the
+    # project actually supplies separate throughput curves for each SCA. These vary quite
+    # a lot actually, so precise usage should really use a different bandpass for each SCA.
+    mean = bp['H158']
+    detectors = [galsim.roman.getBandpass('H158', SCA=sca)
+                 for sca in range(1, galsim.roman.n_sca+1)]
+    assert detectors[0] != detectors[-1]
+    assert detectors[0] != mean
+    mean_flux = AB_sed.calculateFlux(mean)
+    detector_fluxes = [AB_sed.calculateFlux(bp) for bp in detectors]
+    # Largest difference is 7.7% on SCA 18.
+    print('Largest H158 flux difference for an AB spectrum: %.1f%%' %
+          (100*max(abs(flux/mean_flux-1) for flux in detector_fluxes)))
+    np.testing.assert_allclose(detector_fluxes, mean_flux, rtol=0.10, atol=0)
+
+    # The focal-plane bandpass is the arithmetic mean of the 18 detector bandpasses.
+    # This is done before thinning, so verify this with unthinned throughputs.
+    nothin_mean = nothin_bp['H158']
+    wavelengths = nothin_mean.wave_list
+    nothin_detectors = [galsim.roman.getBandpass('H158', SCA=sca, default_thin_trunc=False)
+                        for sca in range(1, galsim.roman.n_sca+1)]
+    np.testing.assert_allclose(nothin_mean(wavelengths),
+                               np.mean([bp(wavelengths) for bp in nothin_detectors], axis=0),
+                               rtol=0, atol=1.e-15)
+
+    # The SCA path also accepts STPSF names.
+    assert galsim.roman.getBandpasses(bandnames=['F158'], SCA=18)['H158'] == detectors[-1]
+
+    # An invalid SCA raises an error.
+    with assert_raises(galsim.GalSimRangeError):
+        galsim.roman.getBandpass('H158', SCA=19)
+
 
 @timer
 def test_roman_nonimaging_bandpass():
@@ -1363,7 +1395,7 @@ def test_config_sca():
         date = datetime.datetime(2025, 5, 16)
         wcs = galsim.roman.getWCS(world_pos=pointing, SCAs=[5], date=date)[5]
         im2 = galsim.Image(64,64, wcs=wcs)
-        bp = galsim.roman.getBandpasses()['H158']
+        bp = galsim.roman.getBandpass('H158', SCA=5)
         sky_level = galsim.roman.getSkyLevel(bp, world_pos=wcs.toWorld(im2.true_center))
         wcs.makeSkyImage(im2, sky_level)
         gal = galsim.Exponential(half_light_radius=1.2, flux=177)
@@ -1422,7 +1454,7 @@ def test_config_sca():
         del config['image']['read_noise']
         del config['image']['sky_subtract']
         config['stamp'] = { 'draw_method' : 'phot' }
-        config['image']['bandpass'] = { 'type' : 'RomanBandpass', 'name' : 'H158' }
+        config['image']['bandpass'] = { 'type' : 'RomanBandpass', 'name' : 'H158', 'SCA' : 5 }
         im1 = galsim.config.BuildImage(config, obj_num=0, logger=logger)
         wcs.makeSkyImage(im2, sky_level)
         im2 += galsim.roman.thermal_backgrounds['H158'] * galsim.roman.exptime

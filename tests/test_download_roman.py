@@ -2,6 +2,7 @@
 
 import csv
 import hashlib
+from io import BytesIO
 import logging
 import shutil
 from pathlib import Path
@@ -51,6 +52,17 @@ def make_stpsf_2_3_data(data_dir, waves):
                                     (0, 4000), (4000, 4000)][position-1]
                         writer.writerow([
                             sca, position, wave, x, y]+coefficients)
+
+    for sca in range(1, 19):
+        filters = data_dir/'WFI'/'filters'/f'WFI{sca:02d}'
+        filters.mkdir(parents=True)
+        for band, _, _ in tables:
+            wavelength = pyfits.Column(name='WAVELENGTH', format='D', unit='Angstrom',
+                                       array=[10000., 11000.+10*sca, 12000.])
+            throughput = pyfits.Column(name='THROUGHPUT', format='D',
+                                       array=[0., 0.7+0.005*(sca-1), 0.])
+            pyfits.BinTableHDU.from_columns([wavelength, throughput]).writeto(
+                filters/f'{band}_throughput.fits')
 
     pupil_dir = data_dir/'WFI'/'pupils'
     pupil_dir.mkdir(exist_ok=True)
@@ -231,14 +243,16 @@ def test_download_roman():
     for version, directory in [('2.3.0', data_dir_2_3), ('2.2.0', data_dir_2_2)]:
         expected = [path.relative_to(directory).as_posix() for path in directory.rglob('*')
                     if path.is_file() and path.name != 'other-data.txt']
-        assert sorted(download_roman.data_info[version]['sources']) == sorted(expected)
+        assert sorted(download_roman.data_info['stpsf_data'][version]['sources']) == sorted(expected)
     installed = root/'roman-data'
     (installed/'version.txt').unlink(missing_ok=True)
     installed_version = '2.3.0 2.2.0'
 
     # Don't overwrite the normal share/roman contents.
     roman_dir = root/'normal-share'/'roman'
-    with mock.patch.object(download_roman, 'share_dir', str(root/'normal-share')):
+    effective_area = b'# Effective area in m^2\nWave,F158\n1.0,0\n1.101,2.52\n1.2,0\n'
+    with mock.patch.object(download_roman, 'share_dir', str(root/'normal-share')), \
+         mock.patch.object(download_roman, 'urlopen', side_effect=lambda url: BytesIO(effective_area)):
         remove_handler()
         download_roman.main(['--dir', str(installed),
                              '--stpsf-2.3-dir', str(data_dir_2_3),
@@ -255,6 +269,8 @@ def test_download_roman():
         assert len(filenames) == len(tables)
         assert len(list(installed.glob('Roman_pupils_*.npz'))) == 18 * len(pupils)
         assert len(list(installed.glob('RST_HighresPupil_*.fits.gz'))) == 18 * len(prefixes)
+        assert (installed/'Roman_throughputs.npz').is_file()
+        assert (installed/'roman_constants.json').is_file()
 
         # If the files are already installed, it says so and exits without downloading or
         # converting anything.
@@ -398,16 +414,18 @@ def test_convert_aberrations():
     data_dir = root/'stpsf-data'
     make_stpsf_2_3_data(data_dir, [1000., 1500.])
     data_info = {
-        '2.3.0': {
-            'dir': data_dir,
-            'data_dir': data_dir,
-            'sources': download_roman.data_info['2.3.0']['sources'],
+        'stpsf_data': {
+            '2.3.0': {
+                'dir': data_dir,
+                'data_dir': data_dir,
+                'sources': download_roman.data_info['stpsf_data']['2.3.0']['sources'],
+            },
         },
+        'filenames': [],
     }
-    data_info['2.3.0']['filenames'] = []
     output_dir = root/'converted'
     logger = logging.getLogger('galsim')
-    download_roman.convert_aberrations(data_info, output_dir, logger)
+    download_roman.convert_aberrations(data_info, output_dir, {}, logger)
 
     # Check that the converted npz files have the same underlying information as the
     # original files.
@@ -418,8 +436,8 @@ def test_convert_aberrations():
                                       ('PRISM', 'Prism', 5, 45)]:
         filename = output_dir/f'Roman_postSCIPA_aberrations_{output_band}.npz'
         source = f'WFI/aberrations/{band}_{nf}fields_zernike_Z{nz}_multiwavelength.csv'
-        assert source in data_info['2.3.0']['sources']
-        assert filename.name in data_info['2.3.0']['filenames']
+        assert source in data_info['stpsf_data']['2.3.0']['sources']
+        assert filename.name in data_info['filenames']
         with np.load(filename) as data:
             coefficients = data['coefficients']
             positions = data['positions']
@@ -473,7 +491,7 @@ def test_convert_aberrations():
     before = filename.read_bytes()
     (data_dir/'version.txt').write_text('2.0.0\n')
     with assert_raises(ValueError):
-        download_roman.convert_aberrations(data_info, output_dir, logger)
+        download_roman.convert_aberrations(data_info, output_dir, {}, logger)
     assert filename.read_bytes() == before
 
 
@@ -485,16 +503,18 @@ def test_convert_pupils():
     data_dir = root/'stpsf-data'
     make_stpsf_2_3_data(data_dir, [1000.])
     data_info = {
-        '2.3.0': {
-            'dir': data_dir,
-            'data_dir': data_dir,
-            'sources': download_roman.data_info['2.3.0']['sources'],
+        'stpsf_data': {
+            '2.3.0': {
+                'dir': data_dir,
+                'data_dir': data_dir,
+                'sources': download_roman.data_info['stpsf_data']['2.3.0']['sources'],
+            },
         },
+        'filenames': [],
     }
-    data_info['2.3.0']['filenames'] = []
     output = root/'converted'
     logger = logging.getLogger('galsim')
-    download_roman.convert_pupils(data_info, output, logger)
+    download_roman.convert_pupils(data_info, output, {}, logger)
 
     # Check that the converted npz files have the same images as the original files.
     for band in ['F062', 'F158', 'Prism', 'Grism']:
@@ -503,8 +523,8 @@ def test_convert_pupils():
                 f'RST_WFI_pupil_{band}_WFI{sca:02d}_allfieldpoints.fits.gz')
             original, header = pyfits.getdata(source, header=True)
             filename = output/f'Roman_pupils_{band}_SCA{sca:02d}.npz'
-            assert source.relative_to(data_dir).as_posix() in data_info['2.3.0']['sources']
-            assert filename.name in data_info['2.3.0']['filenames']
+            assert source.relative_to(data_dir).as_posix() in data_info['stpsf_data']['2.3.0']['sources']
+            assert filename.name in data_info['filenames']
             with np.load(filename) as data:
                 for number in range(1, 26):
                     np.testing.assert_array_equal(data[f'pupil_{number}'], original[number-1])
@@ -517,7 +537,7 @@ def test_convert_pupils():
     before = filename.read_bytes()
     (data_dir/'version.txt').write_text('2.2.0\n')
     with assert_raises(ValueError):
-        download_roman.convert_pupils(data_info, output, logger)
+        download_roman.convert_pupils(data_info, output, {}, logger)
     assert filename.read_bytes() == before
 
 
@@ -531,16 +551,18 @@ def test_convert_highres_pupils():
     source_dir = root/'stpsf-2.2-data'
     prefixes = make_stpsf_2_2_data(source_dir)
     data_info = {
-        '2.2.0': {
-            'dir': source_dir,
-            'data_dir': source_dir,
-            'sources': download_roman.data_info['2.2.0']['sources'],
-            'filenames': [],
+        'stpsf_data': {
+            '2.2.0': {
+                'dir': source_dir,
+                'data_dir': source_dir,
+                'sources': download_roman.data_info['stpsf_data']['2.2.0']['sources'],
+            },
         },
+        'filenames': [],
     }
     output = root/'converted'
     logger = logging.getLogger('galsim')
-    download_roman.convert_highres_pupils(data_info, output, logger)
+    download_roman.convert_highres_pupils(data_info, output, {}, logger)
 
     # Check that the copied fits files are identical to the originals.
     for band, prefix in prefixes.items():
@@ -548,7 +570,33 @@ def test_convert_highres_pupils():
             source = source_dir/'WFI'/'pupils'/f'{prefix}_WFI{sca:02d}.fits.gz'
             target = output/f'RST_HighresPupil_{band}_WFI{sca:02d}.fits.gz'
             assert target.read_bytes() == source.read_bytes()
-            assert target.name in data_info['2.2.0']['filenames']
+            assert target.name in data_info['filenames']
+
+
+@timer
+def test_convert_throughputs():
+    """Check that throughput conversion derives the correct collecting area in cm^2.
+    """
+    root = Path('output')
+    data_dir = root/'stpsf-data'
+    make_stpsf_2_3_data(data_dir, [1000.])
+    output = root/'converted'
+    output.mkdir(exist_ok=True)
+    data_info = {
+        'stpsf_data': {
+            '2.3.0': {'data_dir': data_dir},
+        },
+        'technical_data': download_roman.data_info['technical_data'],
+        'filenames': [],
+    }
+    constants = {}
+    # The synthetic SCA 1 F158 peak has throughput 0.7 and effective area 2.52 m^2.
+    # This implies a collecting area of 2.52 / 0.7 = 3.6 m^2 = 36000 cm^2.
+    effective_area = b'# Effective area in m^2\nWave,F158\n1.0,0\n1.101,2.52\n1.2,0\n'
+    logger = logging.getLogger('galsim')
+    with mock.patch.object(download_roman, 'urlopen', return_value=BytesIO(effective_area)):
+        download_roman.convert_throughputs(data_info, output, constants, logger)
+    assert constants['collecting_area'] == 36000.
 
 
 @timer
