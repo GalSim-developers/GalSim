@@ -20,7 +20,7 @@ from . import addReciprocityFailure, applyNonlinearity, applyIPC
 from . import n_pix, exptime, dark_current, read_noise, gain
 from . import stray_light_fraction, thermal_backgrounds
 from .roman_psfs import getPSF
-from .roman_bandpass import getBandpass, getBandpasses
+from .roman_bandpass import getBandpass
 from . import normalize_filter
 from .roman_wcs import getWCS
 from .roman_backgrounds import getSkyLevel
@@ -109,14 +109,14 @@ class RomanBandpassBuilder(BandpassBuilder):
             the constructed Bandpass object.
         """
         req = {'name': str}
-        kwargs, safe = GetAllParams(config, base, req=req)
+        kwargs, safe = GetAllParams(config, base, req=req, opt={'SCA': int})
 
         name = kwargs['name']
         if name == 'W149':
             from ..deprecated import depr
             depr('W149', 2.5, 'W146', 'Note: this is to match current Roman filter naming schemes')
             name = 'W146'
-        bandpass = getBandpass(name)
+        bandpass = getBandpass(name, SCA=kwargs.get('SCA'))
 
         return bandpass, safe
 
@@ -205,8 +205,11 @@ class RomanSCAImageBuilder(ScatteredImageBuilder):
 
     def getBandpass(self, filter_name):
         if not hasattr(self, 'all_roman_bp'):
-            self.all_roman_bp = getBandpasses(include_all_bands=True)
-        return self.all_roman_bp[filter_name]
+            self.all_roman_bp = {}
+        key = (self.sca, filter_name)
+        if key not in self.all_roman_bp:
+            self.all_roman_bp[key] = getBandpass(filter_name, SCA=self.sca)
+        return self.all_roman_bp[key]
 
     def addNoise(self, image, config, base, image_num, obj_num, current_var, logger):
         """Add the final noise to a Scattered image
