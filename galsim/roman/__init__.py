@@ -19,15 +19,56 @@
 The galsim.roman module, containing information GalSim needs to simulate images for the Roman
 Space Telescope.
 """
+import json
 import os
 import numpy as np
 from .. import meta_data, Image
+from ..utilities import LRU_Cache
+
+# There are a number of constants that are available in GalSim as galsim.roman.*name*.
+# These used to be stored directly as attributes, but we now get them directly from the
+# STPSF data files and save them in a json file when running galsim_download_roman.
+# They are still accessible with the same syntax as before through the magic of __getattr__,
+# but the implementation is to read them from the json file.
+class RomanConstants:
+    """Read the constants installed with the Roman reference data.
+    """
+    names = ('collecting_area',)
+
+    def __init__(self):
+        self._read = LRU_Cache(self._read_file, maxsize=1)
+
+    @staticmethod
+    def _read_file(filename):
+        try:
+            with open(filename) as stream:
+                return json.load(stream)
+        except FileNotFoundError as error:
+            raise FileNotFoundError(
+                'Roman constants are missing. Run galsim_download_roman to install them.'
+            ) from error
+
+    def get(self, name):
+        filename = os.path.join(meta_data.share_dir, 'roman', 'roman_constants.json')
+        return self._read(filename)[name]
+
+# A global singleton that is tasked with getting the constants from the json file.
+_constants = RomanConstants()
+
+def __getattr__(name):
+    if name in _constants.names:
+        return _constants.get(name)
+    raise AttributeError(f'module {__name__!r} has no attribute {name!r}')
+
+def __dir__():
+    return sorted(set(globals()).union(_constants.names))
+
+# Some other attributes that we keep available for making Roman simulations:
 
 gain = 1.0
 pixel_scale = 0.11  # arcsec / pixel
 diameter = 2.36312  # meters (updated from STPSF/PSFSim)
 obscuration = 0.32
-collecting_area = 3.757e4 # cm^2, from Cycle 7
 exptime = 139.8  # s
 dark_current = 0.015 # e-/pix/s
 nonlinearity_beta = -6.e-7
