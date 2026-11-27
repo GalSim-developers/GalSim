@@ -97,6 +97,14 @@ def make_stpsf_2_2_data(data_dir):
             pupil[8, 9] = 0.25
             header = pyfits.Header()
             header['PIXELSCL'] = 0.001+sca*1.e-6
+            header['HIERARCH ENTRANCE PUPIL DIAMETER X'] = 2364.5
+            if prefix == prefixes['F129'] and sca == 2:
+                # Use a circular central obstruction in the representative pupil.
+                coordinate = (np.arange(128)-63.5)*0.01
+                radius = np.hypot.outer(coordinate, coordinate)
+                pupil = ((radius > 0.3*0.55) & (radius < 0.55)).astype(float)
+                pupil[np.abs(coordinate) < 0.065, 64:] = 0.
+                header['PIXELSCL'] = 0.01
             pyfits.writeto(pupil_dir/f'{prefix}_WFI{sca:02d}.fits.gz', pupil, header, overwrite=True)
     return prefixes
 
@@ -562,7 +570,8 @@ def test_convert_highres_pupils():
     }
     output = root/'converted'
     logger = logging.getLogger('galsim')
-    download_roman.convert_highres_pupils(data_info, output, {}, logger)
+    constants = {}
+    download_roman.convert_highres_pupils(data_info, output, constants, logger)
 
     # Check that the copied fits files are identical to the originals.
     for band, prefix in prefixes.items():
@@ -571,6 +580,12 @@ def test_convert_highres_pupils():
             target = output/f'RST_HighresPupil_{band}_WFI{sca:02d}.fits.gz'
             assert target.read_bytes() == source.read_bytes()
             assert target.name in data_info['filenames']
+
+    # The representative pupil supplies the basename, diameter, sampling, and obscuration.
+    assert constants['pupil_plane_file'] == 'RST_HighresPupil_F129_WFI02.fits.gz'
+    assert constants['diameter'] == 2.3645
+    assert constants['pupil_plane_scale'] == 0.01
+    np.testing.assert_allclose(constants['obscuration'], 0.30, rtol=0, atol=0.002)
 
 
 @timer

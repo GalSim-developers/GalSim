@@ -900,7 +900,7 @@ def test_roman_basic_numbers():
     ref_gain = 1.0
     ref_pixel_scale = 0.11  # arcsec / pixel
     ref_diameter = 2.36312  # meters
-    ref_obscuration = 0.32
+    ref_obscuration = 0.323
     ref_exptime = 139.8  # s
     ref_dark_current = 0.015 # e-/pix/s
     ref_nonlinearity_beta = -6.e-7
