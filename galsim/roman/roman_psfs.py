@@ -20,7 +20,6 @@ import numpy as np
 import os
 
 from . import n_pix, n_pix_tot, n_sca
-from . import diameter, obscuration
 from .roman_bandpass import getBandpass
 from . import normalize_filter, stpsf_filter_name
 
@@ -323,6 +322,8 @@ def getPSF(SCA, bandpass,
     return psf
 
 def __make_aperture(SCA, pupil_band, pupil_number, pupil_bin, wave, gsparams):
+    from . import diameter, obscuration
+
     directory = os.path.join(meta_data.share_dir, 'roman')
     if pupil_bin == 1:
         filename = os.path.join(directory, f'RST_HighresPupil_{pupil_band}_WFI{SCA:02d}.fits.gz')
@@ -415,7 +416,7 @@ def _get_single_PSF(SCA, bandpass, SCA_pos, pupil_bin,
     else:
         use_aberrations = _interp_wavelength(waves, use_aberrations, wavelength)
         tmp_aberrations = use_aberrations / (wavelength*1.e-9)
-        PSF = OpticalPSF(lam=wavelength, diam=diameter,
+        PSF = OpticalPSF(lam=wavelength, diam=aper.diam,
                          aberrations=tmp_aberrations,
                          aper=aper, gsparams=gsparams, interpolant=interpolant)
 
@@ -502,7 +503,7 @@ class RomanChromaticPSF(ChromaticOpticalPSF):
         index = len(self._waves)//2
         wave = self._waves[index]
         nominal = self._aberrations[index]/(wave*1.e-9)
-        super().__init__(lam=wave, diam=diameter, aberrations=nominal,
+        super().__init__(lam=wave, diam=aper.diam, aberrations=nominal,
                          aper=aper, gsparams=gsparams, interpolant=interpolant)
 
     @property

@@ -33,7 +33,7 @@ from ..utilities import LRU_Cache
 class RomanConstants:
     """Read the constants installed with the Roman reference data.
     """
-    names = ('collecting_area',)
+    names = ('collecting_area', 'diameter', 'obscuration', 'pupil_plane_file', 'pupil_plane_scale')
 
     def __init__(self):
         self._read = LRU_Cache(self._read_file, maxsize=1)
@@ -49,8 +49,14 @@ class RomanConstants:
             ) from error
 
     def get(self, name):
-        filename = os.path.join(meta_data.share_dir, 'roman', 'roman_constants.json')
-        return self._read(filename)[name]
+        dir = os.path.join(meta_data.share_dir, 'roman')
+        filename = os.path.join(dir, 'roman_constants.json')
+        value = self._read(filename)[name]
+        if name == 'pupil_plane_file':
+            # The value in the constants file is just the file name without the directory,
+            # since that can change depending on the installation. Add it here.
+            return os.path.join(directory, value)
+        return value
 
 # A global singleton that is tasked with getting the constants from the json file.
 _constants = RomanConstants()
@@ -67,8 +73,6 @@ def __dir__():
 
 gain = 1.0
 pixel_scale = 0.11  # arcsec / pixel
-diameter = 2.36312  # meters (updated from STPSF/PSFSim)
-obscuration = 0.32
 exptime = 139.8  # s
 dark_current = 0.015 # e-/pix/s
 nonlinearity_beta = -6.e-7
@@ -92,19 +96,6 @@ thermal_backgrounds = {'R062': 0.00, # e-/pix/s
 
 # Physical pixel size
 pixel_scale_mm = 0.01 # mm
-
-# There are actually separate pupil plane files for each SCA, since the view of the pupil
-# obscuration is different from different locations on the focal plane. It's also modestly
-# wavelength dependent, so there is a different file appropriate for each filter. This file
-# is for J129 at the center of SCA2, which is near the center of the focal plane, so in some
-# sense it is the most typical example of the pupil mask. If anyone needs a generic pupil
-# plane file to use, this one should be fine.
-pupil_plane_file = os.path.join(meta_data.share_dir, 'roman',
-                                'RST_HighresPupil_F129_WFI02.fits.gz')
-
-# Physical scale in meters per pixel of the above pupil plane at the entrance pupil.
-# This value is also given as PIXELSCL in the FITS header.
-pupil_plane_scale = 0.001246344926097782
 
 # The separation between long and short waves is historical. Now there are reference files
 # for each filter separately, but we preserve the old names in case people were using them.
