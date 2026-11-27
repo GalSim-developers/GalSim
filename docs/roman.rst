@@ -85,6 +85,9 @@ diameter
 
 obscuration
     The linear obscuration of the telescope, expressed as a fraction of the diameter.
+    This is an approximate estimate based on the real pupil plane images. We don't use
+    this number for anything in normal operations, but it is available if you want to
+    make an approximate analytic pupil plane rather than use the provided images.
 
 collecting_area
     The actual collecting area after accounting for obscuration, struts, etc. in
@@ -135,15 +138,21 @@ thermal_backgrounds
     below).
 
 pupil_plane_file
-    There is actually a separate file for each SCA giving the pupil plane mask
-    for the Roman telescope as seen from the center of each SCA.  When building
-    the PSF with galsim.roman.getPSF, it will use the correct one for the given
-    SCA.  However, for backwards compatibility, if anyone needs a generic image
-    of the pupil plane, this file is for the J129 filter on SCA 2, near the
-    center of the WFC field.
+    The appropriate pupil plane image to use for the Roman PSF varies across the focal
+    plane, since the view of the struts and the pupil obscuration is different from different
+    locations in the field of view. The project supplies a 5x5 grid of pupil plane images
+    for each band and SCA. When using `galsim.roman.getPSF`, we use the plane for the
+    appropriate band and SCA, picking the image for the nearest grid point to the requested
+    SCA position.
+
+    However, we have historically provided a representative pupil plane file that people
+    can use if they just want a single generic pupil plane for some purpose. This file
+    is the pupil plane for the J129 filter at the center of SCA 2, near the center of the
+    WFC field.
 
 pupil_plane_scale
-    The pixel scale in meters per pixel for the image in pupil_plane_file.
+    The pixel scale in meters per pixel for the image in pupil_plane_file. This value is also
+    available as PIXELSCL in the FITS header of the pupil plane file.
 
 stray_light_fraction
     The fraction of the sky background that is allowed to contribute as stray

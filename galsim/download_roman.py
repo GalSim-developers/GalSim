@@ -257,6 +257,43 @@ def convert_highres_pupils(data_info, output_dir, constants, logger):
             shutil.copyfile(data_dir/source, output_dir/name)
         data_info['filenames'].append(name)
 
+    # Make the SCA 2, J129 pupil plane image available as a generic "typical" pupil plane.
+    # This is mostly for backwards compatibility in case people have been using this attribute.
+    name = 'RST_HighresPupil_F129_WFI02.fits.gz'
+    pupil, header = pyfits.getdata(output_dir/name, header=True)
+    constants['pupil_plane_file'] = name
+    constants['diameter'] = header['ENTRANCE PUPIL DIAMETER X']/1000  # mm to m
+    # Physical scale in meters per pixel of the above pupil plane at the entrance pupil.
+    # This value is also given as PIXELSCL in the FITS header.
+    constants['pupil_plane_scale'] = header['PIXELSCL']
+
+    # Estimate the obscuration from this pupil plane mask.
+    # This is another historical constant we have made available in the galsim.roman modules.
+    # It's not really used for anything important. We always use the real pupil plane mask
+    # for making the PSF.
+    # We sample a bunch of angles in 6 sectors to avoid the struts, and find the diameter of
+    # the central obscuration and the diameter of the illuminated region. The ratio of these
+    # averages is the reported obscuration.
+    center = (pupil.shape[0]-1)/2
+    r = np.arange(pupil.shape[0]//2)
+    angles = np.deg2rad(np.concatenate((np.arange(26, 42), np.arange(83, 99),
+                                        np.arange(141, 157))))
+    angles = np.concatenate((angles, angles+np.pi))
+    first_light = []
+    last_light = []
+    for angle in angles:
+        x = np.rint(center + np.cos(angle)*r).astype(int)
+        y = np.rint(center + np.sin(angle)*r).astype(int)
+        illuminated_radii = r[pupil[y, x] > 0.5]
+        # Place each edge halfway between its adjacent dark and illuminated samples.
+        first_light.append(illuminated_radii[0] - 0.5)
+        last_light.append(illuminated_radii[-1] + 0.5)
+    obscuration = np.mean(first_light)/np.mean(last_light)
+    # Only 3 decimal places to not imply this is a super precise number.
+    # It varies by more than that much among different bands and SCAs.
+    # In particular, it is quite a bit larger for F and K bands (~0.39 vs ~0.32 on RZYJK).
+    constants['obscuration'] = round(obscuration, 3)
+
 
 def convert_throughputs(data_info, output_dir, constants, logger):
     """Store the detector throughput information and derive their collecting-area normalization.
