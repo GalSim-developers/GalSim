@@ -71,6 +71,11 @@ data_info = {
                 for spec in spec_filters for sca in range(1, 19)]
         },
     },
+    'sky_data': {
+        # Built from the STScI cache by devel/roman/build_sky_spectra.py.
+        'tag': 'v2.8.5',
+        'sha256': '8686c2f44ab8388304f79a5b1e51d86ee32df25fcf96df365826b9dcb36a80cc',
+    },
     'technical_data': {
         # The collecting area isn't included in the stpsf data files, but it is derivable from
         # data on the official NASA technical info page.
@@ -78,6 +83,13 @@ data_info = {
             'https://raw.githubusercontent.com/RomanSpaceTelescope/roman-technical-information/'
             '14a9b0c98b0da723d0f2e4c6277956183c1fdd06/roman_technical_information/data/'
             'WideFieldInstrument/Imaging/EffectiveAreas/Roman_effarea_v8_SCA01_20240301.ecsv'
+        ),
+        # Thermal backgrounds are from NASA’s Roman WFI Internal thermal backgrounds table,
+        # dated June 3, 2024.
+        'thermal_background_url': (
+            'https://raw.githubusercontent.com/RomanSpaceTelescope/roman-technical-information/'
+            '1e751cf2510b3aefc6729225096af84f6004070a/roman_technical_information/data/'
+            'WideFieldInstrument/Imaging/Backgrounds/internal_thermal_backgrounds.ecsv'
         ),
     },
     # The convert functions will populate this with our complete list of files installed into
@@ -346,6 +358,31 @@ def convert_throughputs(data_info, output_dir, constants, logger):
     constants['collecting_area'] = round(area*1.e4, 6)
 
 
+def convert_sky_backgrounds(data_info, output_dir, constants, logger):
+    """Stage the prebuilt sky spectra and collect the background constants.
+    """
+    from .roman import non_imaging_bands, normalize_filter
+
+    source = data_info['sky_data']['source']
+    with np.load(source) as data:
+        constants['max_sun_angle'] = data['max_sun_angle'].item()
+    shutil.move(source, output_dir/source.name)
+    data_info['filenames'].append(source.name)
+
+    # The thermal background comes from a different url.
+    # These are just a single number for each band, which we store in the constants file.
+    url = data_info['technical_data']['thermal_background_url']
+    logger.info('Reading Roman thermal background rates from %s' % url)
+    with urlopen(url) as stream:
+        lines = (line.decode('ascii') for line in stream
+                 if line.strip() and not line.startswith(b'#'))
+        rows = csv.DictReader(lines, skipinitialspace=True)
+        rates = {normalize_filter(row['filter']): float(row['rate']) for row in rows}
+    # The imaging table supplies no rate for the prism or grism.
+    rates.update(dict.fromkeys(non_imaging_bands, 0.))
+    constants['thermal_backgrounds'] = rates
+
+
 def write_constants(data_info, output_dir, constants, logger):
     """Write the constants collected during conversion.
     """
@@ -369,7 +406,7 @@ def parse_args(command_args):
     parser.add_argument('--stpsf-2.2-dir', dest='stpsf_2_2_dir', type=Path,
                         help='Reuse local v2.2.0 STPSF data, or offer to download and save it here')
     parser.add_argument('-f', '--force', action='store_true',
-                        help='Regenerate already installed tables')
+                        help='Reinstall already installed data')
     parser.add_argument('-q', '--quiet', action='store_true',
                         help="Don't ask questions (implied by verbosity=0)")
     parser.add_argument('-v', '--verbosity', type=int, default=2, choices=(0, 1, 2, 3),
@@ -380,7 +417,7 @@ def parse_args(command_args):
     args.log_format = None
     return args
 
-def _download_data(version, info, work_dir, quiet, logger):
+def _download_stpsf_data(version, info, work_dir, quiet, logger):
     """Reuse local reference data or download, verify, and extract an official archive.
     """
     data_dir = info['dir']
@@ -417,8 +454,8 @@ def _download_data(version, info, work_dir, quiet, logger):
     # Download the tarball.
     archive = work_dir/f'stpsf-data-{version}.tar.gz'
     logger.info('Downloading STPSF data %s from %s' % (version, info['url']))
-    with urlopen(info['url']) as response, archive.open('wb') as stream:
-        shutil.copyfileobj(response, stream)
+    with urlopen(info['url']) as stream, archive.open('wb') as out:
+        shutil.copyfileobj(stream, out)
     with archive.open('rb') as stream:
         checksum = hashlib.sha256()
         for block in iter(lambda: stream.read(1024*1024), b''):
@@ -442,6 +479,28 @@ def _download_data(version, info, work_dir, quiet, logger):
             with package.extractfile(member) as source, target.open('wb') as out:
                 shutil.copyfileobj(source, out)
     return data_dir
+
+
+def _download_sky_data(info, work_dir, logger):
+    """Download and verify the prebuilt Roman sky spectra.
+
+    This file is built by devel/roman/build_sky_spectra.py and attached to a GalSim
+    version as an additional asset. If we need to rebuild it, just attach the new version
+    to a different release and update the tag in data_info['sky_data'].
+    """
+    name = 'Roman_sky_spectra.npz'
+    url = ('https://github.com/GalSim-developers/GalSim/releases/download/'
+           f"{info['tag']}/{name}")
+    logger.info('Downloading Roman sky spectra from %s', url)
+    with urlopen(url) as stream:
+        contents = stream.read()
+    checksum = hashlib.sha256(contents).hexdigest()
+    if checksum != info['sha256']:
+        raise ValueError('Roman sky spectra checksum does not match the expected release asset. '
+                         f"Got {checksum}, expected {info['sha256']}")
+    filename = work_dir/name
+    filename.write_bytes(contents)
+    return filename
 
 
 def _link_data(destination, args, logger):
@@ -479,9 +538,16 @@ def download_roman(args, logger):
            contain 25 pupil plane masks for each band and SCA.
         3. RST_HighresPupil_{band}_WFI{sca}.fits.gz
            are high-resolution pupil plane mask for each filter at the center of each SCA
+        4. Roman_throughputs.npz
+           contains all the bandpass information for all bands.
+        5. Roman_sky_spectra.npz
+           contains spectra for sky backgrounds, including both zodiacal and diffuse light.
+        6. roman_constants.json
+           has various constants that we make accessible as attributes of galsim.roman.
     """
     stpsf_data = data_info['stpsf_data']
     installed_version = ' '.join(stpsf_data)
+    sky_tag = data_info['sky_data']['tag']
     destination = args.dir.expanduser() if args.dir is not None else Path(share_dir)/'roman'
 
     # Check for a dysfunctional dir specification.
@@ -490,14 +556,30 @@ def download_roman(args, logger):
         raise ValueError('--dir cannot be inside the normal Roman data directory: %s' %
                          roman_dir)
 
-    # Check if the destination already has the sentinel for the current version.
-    # If the file is present and indicates the correct installed_version, we don't need
-    # to redo the install. Just update the link if necessary.
+    # Check if the destination already has the sentinel for the current versions, so we
+    # know if we need install (or reinstall) anything.
     version_file = destination/'version.txt'
-    current_version = version_file.read_text().strip() if version_file.is_file() else None
-    if not args.force and current_version == installed_version:
+    if version_file.is_file():
+        with version_file.open() as stream:
+            current_stpsf_version = stream.readline().strip()
+            stream.readline()  # Reserved for telescope calibration versions.
+            current_sky_tag = stream.readline().strip()
+    else:
+        current_stpsf_version = current_sky_tag = ''
+
+    # If the version file indicates that the STPSF data is current, we'll skip that.
+    install_stpsf_data = args.force or current_stpsf_version != installed_version
+    if not install_stpsf_data:
         logger.warning('Roman optical-model data are already installed in %s.'%destination +
                        'Use --force to replace them.')
+
+    install_sky_data = args.force or sky_tag != current_sky_tag
+    if not install_sky_data:
+        logger.info('Roman sky spectra from %s are already installed.', sky_tag)
+
+    # If we don't have to install anything new, just update the symlink (if needed) and quit.
+    version_contents = f'{installed_version}\n- -\n{sky_tag}\n'
+    if not (install_stpsf_data or install_sky_data):
         if not args.nolink:
             _link_data(destination, args, logger)
         return
@@ -508,38 +590,66 @@ def download_roman(args, logger):
     with TemporaryDirectory() as temporary:
         work_dir = Path(temporary)
 
-        # Download the data or reuse the existing data.
-        # Either way, the data will be in data_dir for further processing.
-        stpsf_data['2.3.0']['dir'] = args.stpsf_2_3_dir
-        stpsf_data['2.2.0']['dir'] = args.stpsf_2_2_dir
-        for version, info in stpsf_data.items():
-            if info['dir'] is not None:
-                info['dir'] = info['dir'].expanduser()
-            info['data_dir'] = _download_data(version, info, work_dir,
-                                              args.quiet or args.force, logger)
-            if info['data_dir'] is None:
-                return
+        if install_stpsf_data:
+            # Download the data or reuse the existing data.
+            # Either way, the data will be in data_dir for further processing.
+            stpsf_data['2.3.0']['dir'] = args.stpsf_2_3_dir
+            stpsf_data['2.2.0']['dir'] = args.stpsf_2_2_dir
+            for version, info in stpsf_data.items():
+                if info['dir'] is not None:
+                    info['dir'] = info['dir'].expanduser()
+                info['data_dir'] = _download_stpsf_data(version, info, work_dir,
+                                                        args.quiet or args.force, logger)
+                if info['data_dir'] is None:
+                    return
 
-        # Process the files we care about:
+        if install_sky_data:
+            sky_data = data_info['sky_data']
+            sky_data['source'] = _download_sky_data(sky_data, work_dir, logger)
+
         converted = work_dir/'converted'
+        converted.mkdir()
         constants = {}
         data_info['filenames'] = []
-        convert_aberrations(data_info, converted, constants, logger)
-        convert_pupils(data_info, converted, constants, logger)
-        convert_throughputs(data_info, converted, constants, logger)
-        convert_highres_pupils(data_info, converted, constants, logger)
+
+        # Process the files we care about:
+        if install_stpsf_data:
+            convert_aberrations(data_info, converted, constants, logger)
+            convert_pupils(data_info, converted, constants, logger)
+            convert_highres_pupils(data_info, converted, constants, logger)
+            convert_throughputs(data_info, converted, constants, logger)
+
+        if install_sky_data:
+            convert_sky_backgrounds(data_info, converted, constants, logger)
+
+        # This is last. It writes any constants accumulated along the way to the constants file.
+        installed_constants = destination/'roman_constants.json'
+        # Preserve constants from any data sources that were already current.
+        if (not (install_stpsf_data and install_sky_data)
+                and installed_constants.is_file()):
+            with installed_constants.open() as stream:
+                constants = {**json.load(stream), **constants}
         write_constants(data_info, converted, constants, logger)
 
         # Move all processed files to the GalSim share directory.
         destination.mkdir(parents=True, exist_ok=True)
-        # Remove any existing version_file, so its existence marks a successful install.
-        version_file.unlink(missing_ok=True)
-        for name in data_info['filenames']:
-            shutil.move(converted/name, destination/name)
-        # Now write the sentinel file to indicate the installation is complete.
-        version_file.write_text(installed_version+'\n')
 
-    logger.info('Installed Roman optical-model data in %s' % destination)
+        # Stage the sentinel on the destination filesystem so it can be renamed atomically
+        # even when the download and conversion use a different filesystem.
+        with TemporaryDirectory(dir=destination) as temporary:
+            staged_version = Path(temporary)/version_file.name
+            staged_version.write_text(version_contents)
+
+            # Remove any existing version_file before moving files, so its existence marks a
+            # successful install.
+            version_file.unlink(missing_ok=True)
+            for name in data_info['filenames']:
+                shutil.move(converted/name, destination/name)
+
+            # The sentinel is the last file moved into place.
+            staged_version.replace(version_file)
+        logger.info('Installed Roman data in %s' % destination)
+
     if not args.nolink:
         _link_data(destination, args, logger)
 

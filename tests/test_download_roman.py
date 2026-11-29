@@ -2,12 +2,14 @@
 
 import csv
 import hashlib
+import json
 from io import BytesIO
 import logging
 import shutil
 from pathlib import Path
 import sys
 import tarfile
+from textwrap import dedent
 from unittest import mock
 
 import numpy as np
@@ -171,12 +173,12 @@ def test_download_data():
     if work.exists():
         shutil.rmtree(work)
     work.mkdir(exist_ok=True)
-    with CaptureLog() as cl, \
-         mock.patch.object(download_roman, 'urlopen',
+    logger = logging.getLogger('galsim')
+    with mock.patch.object(download_roman, 'urlopen',
                            side_effect=lambda url: archive.open('rb')) as mock_urlopen:
         # The normal behavior is to download to a temporary directory, and only write
         # the files that we need for GalSim.
-        extracted = download_roman._download_data('2.3.0', info, work, False, cl.logger)
+        extracted = download_roman._download_stpsf_data('2.3.0', info, work, False, logger)
         mock_urlopen.assert_called_once_with(info['url'])
         assert extracted == work/'stpsf-data-2.3.0'
         assert (extracted/'needed.txt').read_bytes() == (source/'needed.txt').read_bytes()
@@ -188,14 +190,17 @@ def test_download_data():
         if info['dir'].exists():
             shutil.rmtree(info['dir'])
         with mock.patch('galsim.download_cosmos.get_input', return_value='y'):
-            saved = download_roman._download_data('2.3.0', info, work, False, cl.logger)
+            saved = download_roman._download_stpsf_data('2.3.0', info, work, False, logger)
         assert saved == info['dir']
         assert (saved/'other.txt').read_bytes() == (source/'other.txt').read_bytes()
         assert mock_urlopen.call_count == 2
 
         # If the download script is run again, it will reuse that directory.
         mock_urlopen.reset_mock()
-        assert download_roman._download_data('2.3.0', info, work, False, cl.logger) == saved
+        with CaptureLog() as cl:
+            reused = download_roman._download_stpsf_data('2.3.0', info, work, False, cl.logger)
+        assert reused == saved
+        assert f'Using data from {saved}' in cl.output
         mock_urlopen.assert_not_called()
 
         # If the directory exists, but doesn't have all the right files, it will
@@ -204,8 +209,8 @@ def test_download_data():
         (saved/'needed.txt').unlink()
         with CaptureLog() as incomplete_log, \
              mock.patch('galsim.download_cosmos.get_input', return_value='n'):
-            result = download_roman._download_data('2.3.0', info, work, False,
-                                                   incomplete_log.logger)
+            result = download_roman._download_stpsf_data('2.3.0', info, work, False,
+                                                         incomplete_log.logger)
         assert result is None
         assert 'seem incomplete' in incomplete_log.output
         assert not (saved/'needed.txt').exists()
@@ -213,7 +218,7 @@ def test_download_data():
 
         # Accepting a re-download restores the missing source.
         with mock.patch('galsim.download_cosmos.get_input', return_value='y'):
-            assert download_roman._download_data('2.3.0', info, work, False, cl.logger) == saved
+            assert download_roman._download_stpsf_data('2.3.0', info, work, False, logger) == saved
         mock_urlopen.assert_called_once_with(info['url'])
         assert (saved/'needed.txt').read_bytes() == (source/'needed.txt').read_bytes()
         assert (saved/'other.txt').read_bytes() == (source/'other.txt').read_bytes()
@@ -223,7 +228,7 @@ def test_download_data():
         mock_urlopen.reset_mock()
         with mock.patch('galsim.download_cosmos.get_input',
                         side_effect=AssertionError('Unexpected prompt')):
-            assert download_roman._download_data('2.3.0', info, work, True, cl.logger) == saved
+            assert download_roman._download_stpsf_data('2.3.0', info, work, True, logger) == saved
         mock_urlopen.assert_called_once_with(info['url'])
         assert (saved/'needed.txt').read_bytes() == (source/'needed.txt').read_bytes()
 
@@ -231,7 +236,7 @@ def test_download_data():
         info['dir'] = root/'failed'
         info['sha256'] = 'incorrect'
         with assert_raises(ValueError):
-            download_roman._download_data('2.3.0', info, work, True, cl.logger)
+            download_roman._download_stpsf_data('2.3.0', info, work, True, logger)
         assert not info['dir'].exists()
         assert (saved/'other.txt').read_bytes() == (source/'other.txt').read_bytes()
 
@@ -254,13 +259,33 @@ def test_download_roman():
         assert sorted(download_roman.data_info['stpsf_data'][version]['sources']) == sorted(expected)
     installed = root/'roman-data'
     (installed/'version.txt').unlink(missing_ok=True)
-    installed_version = '2.3.0 2.2.0'
+    sky_tag = download_roman.data_info['sky_data']['tag']
+    installed_version = dedent(f"""\
+        2.3.0 2.2.0
+        - -
+        {sky_tag}
+    """)
 
     # Don't overwrite the normal share/roman contents.
     roman_dir = root/'normal-share'/'roman'
     effective_area = b'# Effective area in m^2\nWave,F158\n1.0,0\n1.101,2.52\n1.2,0\n'
+    thermal_background = b'# Thermal rates in e-/pix/s\n\nfilter, rate\nF158, 0.048\n'
+    sky_url = ('https://github.com/GalSim-developers/GalSim/releases/download/'
+               f'{sky_tag}/Roman_sky_spectra.npz')
+    sky_asset = BytesIO()
+    np.savez_compressed(sky_asset, max_sun_angle=36)
+    technical_data = download_roman.data_info['technical_data']
+    files = {
+        technical_data['effective_area_url']: effective_area,
+        technical_data['thermal_background_url']: thermal_background,
+        sky_url: sky_asset.getvalue(),
+    }
+    checksum = hashlib.sha256(files[sky_url]).hexdigest()
+
     with mock.patch.object(download_roman, 'share_dir', str(root/'normal-share')), \
-         mock.patch.object(download_roman, 'urlopen', side_effect=lambda url: BytesIO(effective_area)):
+         mock.patch.dict(download_roman.data_info['sky_data'], sha256=checksum), \
+         mock.patch.object(download_roman, 'urlopen',
+                           side_effect=lambda url: BytesIO(files[url])) as mock_urlopen:
         remove_handler()
         download_roman.main(['--dir', str(installed),
                              '--stpsf-2.3-dir', str(data_dir_2_3),
@@ -272,20 +297,52 @@ def test_download_roman():
 
         # Check that all the expected files are installed.
         version_file = installed/'version.txt'
-        assert version_file.read_text().strip() == installed_version
+        assert version_file.read_text() == installed_version
         filenames = list(installed.glob('Roman_postSCIPA_aberrations_*.npz'))
         assert len(filenames) == len(tables)
         assert len(list(installed.glob('Roman_pupils_*.npz'))) == 18 * len(pupils)
         assert len(list(installed.glob('RST_HighresPupil_*.fits.gz'))) == 18 * len(prefixes)
         assert (installed/'Roman_throughputs.npz').is_file()
+        assert (installed/'Roman_sky_spectra.npz').is_file()
         assert (installed/'roman_constants.json').is_file()
 
         # If the files are already installed, it says so and exits without downloading or
         # converting anything.
         args = download_roman.parse_args(['--dir', str(installed)])
+        mock_urlopen.reset_mock()
         with CaptureLog() as cl:
             download_roman.download_roman(args, cl.logger)
         assert 'Roman optical-model data are already installed' in cl.output
+        mock_urlopen.assert_not_called()
+
+        # A change to the sky asset tag updates the sky data independently.
+        old_version = installed_version.replace(sky_tag, 'v2.8.4')
+        version_file.write_text(old_version)
+        sky_filename = installed/'Roman_sky_spectra.npz'
+        sky_filename.write_bytes(b'Previous sky asset')
+        constants_file = installed/'roman_constants.json'
+        previous_constants = json.loads(constants_file.read_text())
+        previous_constants['max_sun_angle'] = 35
+        previous_constants['thermal_backgrounds']['H158'] = 0.04
+        constants_file.write_text(json.dumps(previous_constants))
+        download_roman.download_roman(args, logger)
+        assert mock_urlopen.call_args_list == [
+            mock.call(sky_url), mock.call(technical_data['thermal_background_url']),
+        ]
+        assert sky_filename.read_bytes() == files[sky_url]
+        assert version_file.read_text() == installed_version
+        previous_constants['max_sun_angle'] = 36
+        previous_constants['thermal_backgrounds']['H158'] = 0.048
+        assert json.loads(constants_file.read_text()) == previous_constants
+
+        # A bad checksum leaves the current sky table and version marker intact.
+        version_file.write_text(old_version)
+        with mock.patch.dict(download_roman.data_info['sky_data'], sha256='incorrect'):
+            with assert_raises(ValueError) as error:
+                download_roman.download_roman(args, logger)
+        assert 'Roman sky spectra checksum' in str(error.exception)
+        assert sky_filename.read_bytes() == files[sky_url]
+        assert version_file.read_text() == old_version
 
         # The --force option with local input directories overwrites existing share files.
         args.force = True
@@ -293,8 +350,10 @@ def test_download_roman():
         args.stpsf_2_2_dir = data_dir_2_2
         filename = filenames[0]
         filename.write_bytes(b'Outdated data')
+        sky_filename.write_bytes(b'Outdated sky data')
         download_roman.download_roman(args, logger)
         assert filename.read_bytes() != b'Outdated data'
+        assert sky_filename.read_bytes() == files[sky_url]
 
         # Check the real galsim_download_roman executable, installing into an alternate dir.
         alternate = root/'alternate'
@@ -310,14 +369,20 @@ def test_download_roman():
         # If the installed version is obsolete according to the version.txt file, it will
         # re-install.
         args.force = False
-        version_file.write_text('2.3.0\n')
+        version_file.write_text(dedent(f"""\
+            2.3.0
+            - -
+            {sky_tag}
+        """))
+        mock_urlopen.reset_mock()
         download_roman.download_roman(args, logger)
-        assert version_file.read_text().strip() == installed_version
+        mock_urlopen.assert_called_once_with(technical_data['effective_area_url'])
+        assert version_file.read_text() == installed_version
 
         # Likewise if there is no version.txt file.
         version_file.unlink()
         download_roman.download_roman(args, logger)
-        assert version_file.read_text().strip() == installed_version
+        assert version_file.read_text() == installed_version
 
         # If the version file is there and correct, but some other files are missing,
         # it will only reinstall with --force.
@@ -336,7 +401,7 @@ def test_download_roman():
             # This fails because the nominal 2.2 directory was actually 2.1.
             download_roman.download_roman(args, logger)
         assert filename.read_bytes() == before
-        assert version_file.read_text().strip() == installed_version
+        assert version_file.read_text() == installed_version
 
     # Release the test logger's handler before the next test.
     remove_handler()
@@ -351,7 +416,13 @@ def test_roman_download_links():
     root = Path('output')
     alternate = root/'alternate'
     alternate.mkdir(parents=True, exist_ok=True)
-    (alternate/'version.txt').write_text('2.3.0 2.2.0\n')
+    sky_tag = download_roman.data_info['sky_data']['tag']
+    installed_version = dedent(f"""\
+        2.3.0 2.2.0
+        - -
+        {sky_tag}
+    """)
+    (alternate/'version.txt').write_text(installed_version)
     normal_share = root/'normal-share'
     roman = normal_share/'roman'
     if roman.is_symlink():
@@ -363,7 +434,7 @@ def test_roman_download_links():
     with mock.patch.object(download_roman, 'share_dir', str(normal_share)):
         # If the requested dir to link to is just the normal location, no link is necessary.
         roman.mkdir(parents=True, exist_ok=True)
-        (roman/'version.txt').write_text('2.3.0 2.2.0\n')
+        (roman/'version.txt').write_text(installed_version)
         args = download_roman.parse_args(['--dir', str(normal_share/'roman')])
         download_roman.download_roman(args, logger)
         assert not roman.is_symlink()
@@ -376,7 +447,7 @@ def test_roman_download_links():
         assert 'inside the normal Roman data directory' in str(error.exception)
         assert not nested.exists()
         assert not roman.is_symlink()
-        assert (roman/'version.txt').read_text() == '2.3.0 2.2.0\n'
+        assert (roman/'version.txt').read_text() == installed_version
 
         # The no-link option leaves the normal data location absent.
         args = download_roman.parse_args(['--dir', str(alternate), '--nolink'])
@@ -505,7 +576,7 @@ def test_convert_aberrations():
 
 @timer
 def test_convert_pupils():
-    """Check lossless conversion of pupil planes and physical scales.
+    """Check the conversion of pupil plane images.
     """
     root = Path('output')
     data_dir = root/'stpsf-data'
@@ -551,7 +622,7 @@ def test_convert_pupils():
 
 @timer
 def test_convert_highres_pupils():
-    """Check standardized names, byte preservation, and reusable inputs.
+    """Check that the highres pupil images are copied to the right places.
     """
     # Reusable STPSF inputs remain intact while every staged pupil preserves its original bytes.
     # Keep small test artifacts in output for inspection after failures.
@@ -612,6 +683,35 @@ def test_convert_throughputs():
     with mock.patch.object(download_roman, 'urlopen', return_value=BytesIO(effective_area)):
         download_roman.convert_throughputs(data_info, output, constants, logger)
     assert constants['collecting_area'] == 36000.
+
+
+@timer
+def test_convert_sky_backgrounds():
+    """Check that sky background conversion adds the per-filter thermal rates.
+    """
+    # Imaging rates use GalSim filter names. The prism and grism default to zero.
+    root = Path('output')
+    output = root/'converted'
+    output.mkdir(exist_ok=True)
+    sky_file = root/'Roman_sky_spectra.npz'
+    np.savez_compressed(sky_file, max_sun_angle=36)
+    thermal_file = root/'thermal_backgrounds.ecsv'
+    thermal_file.write_text('# Thermal rates in e-/pix/s\nfilter, rate\nF129, 0.01\nF158, 0.048\n')
+    data_info = {
+        'sky_data': {'source': sky_file},
+        'technical_data': {'thermal_background_url': thermal_file.resolve().as_uri()},
+        'filenames': [],
+    }
+    constants = {}
+    logger = logging.getLogger('galsim')
+    download_roman.convert_sky_backgrounds(data_info, output, constants, logger)
+    assert constants['thermal_backgrounds'] == {
+        'J129': 0.01,
+        'H158': 0.048,
+        'Grism_0thOrder': 0.,
+        'Grism_1stOrder': 0.,
+        'SNPrism': 0.,
+    }
 
 
 @timer

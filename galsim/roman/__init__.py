@@ -22,7 +22,7 @@ Space Telescope.
 import json
 import os
 import numpy as np
-from .. import meta_data, Image
+from .. import meta_data, Image, degrees
 from ..utilities import LRU_Cache
 
 # There are a number of constants that are available in GalSim as galsim.roman.*name*.
@@ -33,7 +33,8 @@ from ..utilities import LRU_Cache
 class RomanConstants:
     """Read the constants installed with the Roman reference data.
     """
-    names = ('collecting_area', 'diameter', 'obscuration', 'pupil_plane_file', 'pupil_plane_scale')
+    names = ('collecting_area', 'diameter', 'obscuration', 'pupil_plane_file', 'pupil_plane_scale',
+             'thermal_backgrounds', 'max_sun_angle')
 
     def __init__(self):
         self._read = LRU_Cache(self._read_file, maxsize=1)
@@ -55,8 +56,11 @@ class RomanConstants:
         if name == 'pupil_plane_file':
             # The value in the constants file is just the file name without the directory,
             # since that can change depending on the installation. Add it here.
-            return os.path.join(directory, value)
-        return value
+            return os.path.join(dir, value)
+        elif name == 'max_sun_angle':
+            return value * degrees
+        else:
+            return value
 
 # A global singleton that is tasked with getting the constants from the json file.
 _constants = RomanConstants()
@@ -79,20 +83,6 @@ nonlinearity_beta = -6.e-7
 reciprocity_alpha = 0.0065
 read_noise = 8.5 # e-
 n_dithers = 6
-
-# These are from https://roman.gsfc.nasa.gov/science/WFI_technical.html, as of October, 2023
-thermal_backgrounds = {'R062': 0.00, # e-/pix/s
-                       'Z087': 0.00,
-                       'Y106': 0.00,
-                       'J129': 0.00,
-                       'H158': 0.04,
-                       'F184': 0.17,
-                       'K213': 4.52,
-                       'W146': 0.98,
-                       'SNPrism': 0.00,
-                       'Grism_0thOrder': 0.00,
-                       'Grism_1stOrder': 0.00,
-                       }
 
 # Physical pixel size
 pixel_scale_mm = 0.01 # mm
@@ -150,9 +140,6 @@ n_pix_tot = 4096
 n_pix = 4088
 jitter_rms = 0.014
 charge_diffusion = 0.1
-
-# Maximum allowed angle from the telecope solar panels to the sun in degrees.
-max_sun_angle = 36.
 
 from .roman_bandpass import getBandpass, getBandpasses
 from .roman_backgrounds import getSkyLevel

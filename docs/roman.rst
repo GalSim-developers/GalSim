@@ -70,6 +70,9 @@ inferred based on the capacitance.  To use a common language with that for CCDs,
 to quantities measured in units of e-/pixel, but for some detector non-idealities, it is important
 to keep in mind that it is voltage that is sensed.
 
+Many of these constants require running ``galsim_download_roman`` before they will be
+accessibly. See `Downloading the Roman PSF data` for details.
+
 gain
     The gain for all SCAs (sensor chip assemblies) is expected to be the roughly the same,
     and we currently have no information about how different they will be, so this is a
@@ -129,13 +132,15 @@ read_noise
     based on improved behavior of newer detectors which have lower CDS noise.
 
 thermal_backgrounds
-    The thermal backgrounds (in units of e-/pix/s) are based on a temperature
-    of 282 K, but this plan might change in future.  The thermal backgrounds
+    The thermal backgrounds (in units of e-/pix/s) are from NASA's WFI imaging
+    background table. The thermal backgrounds
     depend on the band, so this is not a single number; instead, it's a
     dictionary that is accessed by the name of the optical band, e.g.,
     ``galsim.roman.thermal_backgrounds['F184']`` (where the names of the
     bandpasses can be obtained using the `getBandpasses` routine described
     below).
+    Note: The rates for the prism and grism are set to zero, since we could not find
+    any published values for those elements.
 
 pupil_plane_file
     The appropriate pupil plane image to use for the Roman PSF varies across the focal
@@ -189,6 +194,12 @@ jitter_rms
 charge_diffusion
     The per-axis sigma to use for a Gaussian representing charge diffusion for
     Roman.  Units: pixels.
+
+max_sun_angle
+    The maximum allowed angle from the telescope solar panels to the sun in degrees.
+    The telescope noramlly tries to aim near 90 degrees from the sun, so the solar panels
+    on the side of the telescope aim towards the sun. We use this to check if an observation
+    is allowed for a given date.
 
 For example, to get the gain value, use galsim.roman.gain.  Most numbers related to the nature of
 the detectors are subject to change as further lab tests are done.

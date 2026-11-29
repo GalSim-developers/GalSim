@@ -269,7 +269,7 @@ def getPSF(SCA, bandpass,
             'Roman optical-model data are not installed in %s. Run galsim_download_roman '
             'to download and install.' % data_dir)
     with open(os.path.join(data_dir, 'version.txt')) as stream:
-        version = stream.read().strip()
+        version = stream.readline().strip()
     if version != '2.3.0 2.2.0':
         raise OSError(
             'Roman optical-model data in %s need updating '

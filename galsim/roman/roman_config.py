@@ -18,7 +18,7 @@
 
 from . import addReciprocityFailure, applyNonlinearity, applyIPC
 from . import n_pix, exptime, dark_current, read_noise, gain
-from . import stray_light_fraction, thermal_backgrounds
+from . import stray_light_fraction
 from .roman_psfs import getPSF
 from .roman_bandpass import getBandpass
 from . import normalize_filter
@@ -192,7 +192,8 @@ class RomanSCAImageBuilder(ScatteredImageBuilder):
                                       base.get('stamp',{}).get('draw_method','auto'))
 
         pointing = CelestialCoord(ra=params['ra'], dec=params['dec'])
-        wcs = getWCS(world_pos=pointing, SCAs=self.sca, date=params['date'])[self.sca]
+        self.date = params['date']
+        wcs = getWCS(world_pos=pointing, SCAs=self.sca, date=self.date)[self.sca]
 
         # GalSim expects a wcs in the image field.
         config['wcs'] = wcs
@@ -223,6 +224,8 @@ class RomanSCAImageBuilder(ScatteredImageBuilder):
             current_var:    The current noise variance in each postage stamps.
             logger:         If given, a logger object to log progress.
         """
+        from . import thermal_backgrounds
+
         base['current_noise_image'] = base['current_image']
         wcs = base['wcs']
         bp = base['bandpass']
@@ -233,7 +236,8 @@ class RomanSCAImageBuilder(ScatteredImageBuilder):
         # value added to sky_image.  So technically, this includes things that aren't just sky.
         # E.g. includes dark_current and thermal backgrounds.
         sky_image = image.copy()
-        sky_level = getSkyLevel(bp, world_pos=wcs.toWorld(image.true_center))
+        sky_level = getSkyLevel(bp, world_pos=wcs.toWorld(image.true_center),
+                                date=self.date, exptime=self.exptime)
         logger.debug('Adding sky_level = %s',sky_level)
         if self.stray_light:
             logger.debug('Stray light fraction = %s',stray_light_fraction)
@@ -245,7 +249,7 @@ class RomanSCAImageBuilder(ScatteredImageBuilder):
         if self.thermal_background:
             tb = thermal_backgrounds[self.filter] * self.exptime
             logger.debug('Adding thermal background: %s',tb)
-            sky_image += thermal_backgrounds[self.filter] * self.exptime
+            sky_image += tb
 
         # The image up to here is an expectation value.
         # Realize it as an integer number of photons.
