@@ -28,7 +28,7 @@ import os
 import coord
 import datetime
 
-from . import n_sca, n_pix, max_sun_angle
+from . import n_sca, n_pix
 from .. import meta_data
 from .. import GSFitsWCS, FitsHeader
 from .. import PositionD
@@ -603,17 +603,13 @@ def allowedPos(world_pos, date):
     Returns:
         True or False, indicating whether it is permitted to look at this position on this date.
     """
+    from . import max_sun_angle
+
     # Find the Sun's location on the sky on this date.
     lam = coord.util.sun_position_ecliptic(date)
     sun = coord.CelestialCoord.from_ecliptic(lam, 0*coord.radians, date.year)
 
-    # Find the angle between that and the supplied position
-    angle_deg = abs(world_pos.distanceTo(sun)/coord.degrees)
-
-    # Check if it's within tolerance.
-    min_ang = 90. - max_sun_angle
-    max_ang = 90. + max_sun_angle
-    return min_ang <= angle_deg <= max_ang
+    return abs(world_pos.distanceTo(sun) - 90*coord.degrees) <= max_sun_angle
 
 def bestPA(world_pos, date):
     """

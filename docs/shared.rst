@@ -301,10 +301,10 @@ These files are not shipped with GalSim, but can be installed into the ``share``
 by the executable ``galsim_download_roman``.  See `Downloading the Roman PSF data` for details.
 All files here get installed into the ``roman`` subdirectory of ``share``.
 
-Roman_Phase-A_SRR_WFC_Zernike_and_Field_Data_170727_{sca}.txt
+Roman_postSCIPA_aberrations_{band}.npz
     Use ``galsim.roman.getPSF(sca, bandpass)``
 
-    Roman PSF information for each SCA
+    Roman PSF aberrations for each SCA and bandpass.
 
 Roman_pupils_{band}_SCA{sca}.npz
     Use ``galsim.roman.getPSF(sca, bandpass)``
@@ -322,10 +322,22 @@ RST_HighresPupil_{band}_WFI{sca}.fits.gz
     folding of the diffraction spikes by the FFT, but they don't have the full field dependence
     of the other masks.
 
-afta_throughput.txt
+Roman_throughputs.npz
     Use ``galsim.roman.getBandpasses()``
 
     Roman throughputs for all the Roman bands in a single file.
+
+Roman_sky_spectra.npz
+    Use ``galsim.roman.getSkyLevel()``
+
+    Stores spectra of Zodiacal light plus Galactic emission and cosmic infrared background
+    as a function of sky position and date. We integrate this over the bandpass to get the
+    sky level.
+
+roman_constants.json
+    Various galsim.roman.* attributes.
+
+    Stores various official constants related to simulating Roman observations.
 
 sip_7_6_8.txt
     Use ``galsim.roman.getWCS(world_pos)``

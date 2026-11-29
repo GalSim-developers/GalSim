@@ -231,11 +231,11 @@ def main(argv):
         # First we get the amount of zodaical light for a position corresponding to the center of
         # this SCA.  The results are provided in units of e-/arcsec^2, using the default Roman
         # exposure time since we did not explicitly specify one.  Then we multiply this by a factor
-        # >1 to account for the amount of stray light that is expected.  If we do not provide a date
-        # for the observation, then it will assume that it's the vernal equinox (sun at (0,0) in
-        # ecliptic coordinates) in 2025.
+        # >1 to account for the amount of stray light that is expected. If we do not provide a date
+        # for the observation, it assumes the target is 90 degrees ahead of the Sun in ecliptic
+        # longitude.
         SCA_cent_pos = wcs.toWorld(sky_image.true_center)
-        sky_level = roman.getSkyLevel(bandpass, world_pos=SCA_cent_pos)
+        sky_level = roman.getSkyLevel(bandpass, world_pos=SCA_cent_pos, date=date)
         sky_level *= (1.0 + roman.stray_light_fraction)
 
         # Note that makeSkyImage() takes a bit of time. If you do not care about the variable pixel

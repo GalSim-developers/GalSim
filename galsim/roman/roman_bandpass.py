@@ -70,10 +70,6 @@ def getBandpasses(AB_zeropoint=True, default_thin_trunc=True, include_all_bands=
     normalization of fluxes, the ``area`` kwarg to drawImage can be used to get the right
     normalization (giving it the quantity ``galsim.roman.collecting_area``).
 
-    This routine also loads information about sky backgrounds in each filter, to be used by the
-    galsim.roman.getSkyLevel() routine.  The sky background information is saved as an attribute in
-    each Bandpass object.
-
     There are some subtle points related to the filter edges, which seem to depend on the field
     angle at some level.  This is more important for the grism than for the imaging, so currently
     this effect is not included in the Roman bandpasses in GalSim.
@@ -133,12 +129,6 @@ def getBandpasses(AB_zeropoint=True, default_thin_trunc=True, include_all_bands=
     suffix = '' if SCA is None else f'_{SCA:d}'
     data = np.load(datafile)
 
-    # Read in and manipulate the sky background info.
-    sky_file = os.path.join(meta_data.share_dir, "roman", "roman_sky_backgrounds.txt")
-    sky_data = np.genfromtxt(sky_file, names=True)
-    ecliptic_lat = sky_data['Latitude']
-    ecliptic_lon = sky_data['Longitude']
-
     # Parse kwargs for truncation, thinning, etc., and check for nonsense.
     truncate_kwargs = ['blue_limit', 'red_limit', 'relative_throughput']
     thin_kwargs = ['rel_err', 'trim_zeros', 'preserve_range', 'fast_search']
@@ -175,11 +165,6 @@ def getBandpasses(AB_zeropoint=True, default_thin_trunc=True, include_all_bands=
         # Set the zeropoint if requested by the user:
         if AB_zeropoint:
             bp = bp.withZeropoint('AB')
-
-        # Store the sky level information as an attribute.
-        bp._ecliptic_lat = ecliptic_lat
-        bp._ecliptic_lon = ecliptic_lon
-        bp._sky_level = sky_data[bp_name]
 
         # Add it to the dictionary.
         bp.name = bp_name
