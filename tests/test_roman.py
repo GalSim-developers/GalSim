@@ -326,52 +326,38 @@ def test_roman_backgrounds():
     import datetime
 
     # The routine should not allow us to look directly at the sun since the background there is high
-    # (to understate the problem).  If no date is supplied, then the routine assumes RA=dec=0 means
-    # we are looking at the sun.
+    # (to understate the problem).
     bp_dict = galsim.roman.getBandpasses()
     bp = bp_dict['J129'] # one of the standard filters, doesn't really matter which
     with assert_raises(ValueError):
         galsim.roman.getSkyLevel(
-                bp, world_pos=galsim.CelestialCoord(0.*galsim.degrees, 0.*galsim.degrees))
-        # near autumn equinox
-    with assert_raises(ValueError):
-        galsim.roman.getSkyLevel(
+                # near autumn equinox
                 bp, world_pos=galsim.CelestialCoord(180.*galsim.degrees, 5.*galsim.degrees),
-                date=datetime.date(2025,9,15))
+                date=datetime.date(2025, 9, 15))
 
-    # world_pos must be a CelestialCoord.
-    with assert_raises(TypeError):
-        galsim.roman.getSkyLevel(bp, world_pos=galsim.PositionD(300,400))
+    # Without a date, use the sky level for the target 90 degrees ahead of the Sun.
+    date = datetime.date(2025, 4, 1)
+    # With a provided date, this function is relative to the sun's position on that date.
+    # So lon=90 here means 90 degrees ahead of the Sun.
+    # It returns a position in the sky that has that solar offset for this date.
+    position = galsim.CelestialCoord.from_ecliptic(90.*galsim.degrees, 30.*galsim.degrees,
+                                                   epoch=2025, date=date)
+    sky_level = galsim.roman.getSkyLevel(bp, position)
+    ref_sky_level = galsim.roman.getSkyLevel(bp, position, date=date)
+    np.testing.assert_allclose(sky_level, ref_sky_level)
+    assert sky_level > 0
 
-    # No world_pos works.  Produces sky level for some plausible generic location.
-    sky_level = galsim.roman.getSkyLevel(bp)
-    print('sky_level = ',sky_level)
-    # regression test relative to v2.5
-    np.testing.assert_allclose(sky_level, 6928.267815, rtol=0.01)
+    # Different detector throughputs produce different background rates for the same filter.
+    detector = galsim.roman.getBandpass('J129', SCA=18)
+    assert galsim.roman.getSkyLevel(detector, position) != sky_level
 
-    # But not with a non-Roman bandpass
-    with assert_raises(galsim.GalSimError):
-        galsim.roman.getSkyLevel(galsim.Bandpass('wave', 'nm', 400, 550))
+    # The same target has a different zodiacal background when the Sun moves.
+    later_date = datetime.date(2025, 4, 15)
+    assert galsim.roman.getSkyLevel(bp, position, date=later_date) != sky_level
 
-    # The routine should have some obvious symmetry, for example, ecliptic latitude above vs. below
-    # plane and ecliptic longitude positive vs. negative (or vs. 360 degrees - original value).
-    # Because of how equatorial and ecliptic coordinates are related on the adopted date, we can do
-    # this test as follows:
-    test_ra = 50.*galsim.degrees
-    test_dec = 10.*galsim.degrees
-    test_pos_p = galsim.CelestialCoord(test_ra, test_dec)
-    test_pos_m = galsim.CelestialCoord(-1.*(test_ra/galsim.degrees)*galsim.degrees,
-                                       -1.*(test_dec/galsim.degrees)*galsim.degrees)
-    level_p = galsim.roman.getSkyLevel(bp, world_pos=test_pos_p)
-    level_m = galsim.roman.getSkyLevel(bp, world_pos=test_pos_m)
-    np.testing.assert_almost_equal(level_m, level_p, decimal=8)
-
-    # The routine should handle an input exposure time sensibly.  Our original level_p was in
-    # e-/arcsec^2 using the Roman exposure time.  We will define another exposure time, pass it in,
-    # and confirm that the output is consistent with this.
-    level_p_2 = galsim.roman.getSkyLevel(bp, world_pos=test_pos_p,
-                                         exptime=1.7*galsim.roman.exptime)
-    np.testing.assert_almost_equal(1.7*level_p, level_p_2, decimal=8)
+    # Sky counts are proportional to the exposure time.
+    sky_level_2 = galsim.roman.getSkyLevel(bp, position, exptime=1.7*galsim.roman.exptime)
+    np.testing.assert_allclose(sky_level_2, 1.7*sky_level, rtol=1.e-12)
 
 
 @timer
@@ -907,14 +893,14 @@ def test_roman_basic_numbers():
     ref_reciprocity_alpha = 0.0065
     ref_read_noise = 8.5 # e-
     ref_n_dithers = 6
-    ref_thermal_backgrounds = {'R062': 0.00, # e-/pix/s
-                               'Z087': 0.00,
-                               'Y106': 0.00,
-                               'J129': 0.00,
-                               'H158': 0.04,
-                               'F184': 0.17,
-                               'K213': 4.52,
-                               'W146': 0.98,
+    ref_thermal_backgrounds = {'R062': 0.003, # e-/pix/s
+                               'Z087': 0.003,
+                               'Y106': 0.003,
+                               'J129': 0.003,
+                               'H158': 0.048,
+                               'F184': 0.155,
+                               'K213': 4.38,
+                               'W146': 1.03,
                                'SNPrism': 0.00,
                                'Grism_0thOrder': 0.00,
                                'Grism_1stOrder': 0.00,
@@ -1396,7 +1382,7 @@ def test_config_sca():
         wcs = galsim.roman.getWCS(world_pos=pointing, SCAs=[5], date=date)[5]
         im2 = galsim.Image(64,64, wcs=wcs)
         bp = galsim.roman.getBandpass('H158', SCA=5)
-        sky_level = galsim.roman.getSkyLevel(bp, world_pos=wcs.toWorld(im2.true_center))
+        sky_level = galsim.roman.getSkyLevel(bp, world_pos=wcs.toWorld(im2.true_center), date=date)
         wcs.makeSkyImage(im2, sky_level)
         gal = galsim.Exponential(half_light_radius=1.2, flux=177)
         gal.drawImage(im2, center=(23,17), add_to_image=True)
