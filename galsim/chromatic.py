@@ -197,7 +197,7 @@ class ChromaticObject:
             # For directly construction ChromaticObject(obj)
             return self._obj.ref_sed
         else:
-            # The base class default whne not overridden by a subclass
+            # The base class default when not overridden by a subclass
             return self.sed
 
     @property
@@ -208,7 +208,7 @@ class ChromaticObject:
             # For directly construction ChromaticObject(obj)
             return self._obj.ref_flux
         else:
-            # The base class default whne not overridden by a subclass
+            # The base class default when not overridden by a subclass
             return 1.
 
     @property
