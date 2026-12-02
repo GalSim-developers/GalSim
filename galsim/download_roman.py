@@ -55,14 +55,15 @@ data_info = {
             'sources': ['version.txt'] +
                 # pupil planes, 25 per sca (not full resolution -- pupil_bin >= 2)
                 [f'WFI/pupils/RST_WFI_pupil_{band}_WFI{sca:02d}_allfieldpoints.fits.gz'
-                for  band in im_filters+spec_filters for sca in range(1, 19)] +
+                 for  band in im_filters+spec_filters for sca in range(1, 19)] +
                 # aberrations at 25 locations per sca
                 [f'WFI/aberrations/{band}_25fields_zernike_Z210_multiwavelength.csv'
-                for band in im_filters] +
+                 for band in im_filters] +
                 [f'WFI/aberrations/{band}_5fields_zernike_Z45_multiwavelength.csv'
-                for band in spec_filters_ab] +
+                 for band in spec_filters_ab] +
                 [f'WFI/filters/WFI{sca:02d}/{band}_throughput.fits'
-                for band in im_filters+spec_filters_ab for sca in range(1, 19)],
+                 for band in im_filters+spec_filters_ab for sca in range(1, 19)] +
+                ['WFI/ipc_kernel_by_det.fits']
         },
         '2.2.0': {
             'url': 'https://stsci.box.com/shared/static/mjst9j056ibf2uph4gxy8qxmi89tjzwk.gz',
@@ -70,9 +71,9 @@ data_info = {
             'sources': ['version.txt'] +
                 # pupil planes at full resolution, but only at the centers of the scas.
                 [f'WFI/pupils/RST_WIM_Filter_{band}_WFI{sca:02d}.fits.gz'
-                for band in im_filters for sca in range(1, 19)] +
+                 for band in im_filters for sca in range(1, 19)] +
                 [f'WFI/pupils/RST_WSM_{spec}_{spec.lower()}_WFI{sca:02d}.fits.gz'
-                for spec in spec_filters for sca in range(1, 19)]
+                 for spec in spec_filters for sca in range(1, 19)]
         },
     },
     'sky_data': {
@@ -360,6 +361,30 @@ def convert_throughputs(data_info, output_dir, constants, logger):
         raise ValueError('The SCA 1 F158 throughput and effective-area tables disagree.')
     # Save this in cm^2 to match our documented API.
     constants['collecting_area'] = round(area*1.e4, 6)
+
+
+def convert_ipc(data_info, output_dir, constants, logger):
+    """Install the IPC kernels for each SCA and store their mean in the Roman constants.
+    """
+    from .roman import n_sca
+
+    source = data_info['stpsf_data']['2.3.0']['data_dir']/'WFI'/'ipc_kernel_by_det.fits'
+    logger.info('Converting Roman IPC kernels from %s', source)
+    with pyfits.open(source) as hdus:
+        kernels = np.array([hdus[f'WFI{sca:02d}'].data for sca in range(1, n_sca+1)],
+                           dtype=float)
+    # STPSF convolves the image with these kernels. Image.applyIPC expects weights
+    # for the neighbors contributing to each output pixel, so reverse both axes.
+    kernels = kernels[:, ::-1, ::-1]
+    kernels /= kernels.sum(axis=(1, 2), keepdims=True)
+    filename = output_dir/'Roman_ipc_kernels.npz'
+    np.savez_compressed(filename, kernels=kernels)
+    data_info['filenames'].append(filename.name)
+
+    # We have historically had a single kernel in the galsim.roman namespace.
+    # Use the mean kernel over all the SCAs for that.
+    # Normal usage uses the per-SCA kernel in the above file.
+    constants['ipc_kernel'] = kernels.mean(axis=0).tolist()
 
 
 def convert_sky_backgrounds(data_info, output_dir, constants, logger):
@@ -737,7 +762,9 @@ def download_roman(args, logger):
            contains spectra for sky backgrounds, including both zodiacal and diffuse light.
         6. Roman_wcs.fits
            contains WCS solutions in the telescope frame for each SCA.
-        7. roman_constants.json
+        7. Roman_ipc_kernels.npz
+           contains the interpixel capacitance kernel for each SCA.
+        8. roman_constants.json
            has various constants that we make accessible as attributes of galsim.roman.
     """
     stpsf_data = data_info['stpsf_data']
@@ -765,7 +792,7 @@ def download_roman(args, logger):
     # If the version file indicates that the STPSF data is current, we'll skip that.
     install_stpsf_data = args.force or current_stpsf_version != installed_version
     if not install_stpsf_data:
-        logger.warning('Roman optical-model data are already installed in %s.'%destination +
+        logger.warning('Roman optical-model data are already installed in %s. '%destination +
                        'Use --force to replace them.')
 
     # CRDS is a little more complicated. We need to resolve what context is being requested
@@ -784,7 +811,7 @@ def download_roman(args, logger):
         if crds_context == current_crds_context:
             logger.info('Roman WCS is already installed for CRDS context %s.', crds_context)
         else:
-            logger.info('CRDS context %s uses the installed distortion map %s.'
+            logger.info('CRDS context %s uses the installed distortion map %s. '
                         'No update is necessary.',
                         crds_context, distortion_map)
 
@@ -845,6 +872,7 @@ def download_roman(args, logger):
             convert_pupils(data_info, converted, constants, logger)
             convert_highres_pupils(data_info, converted, constants, logger)
             convert_throughputs(data_info, converted, constants, logger)
+            convert_ipc(data_info, converted, constants, logger)
 
         if install_crds_data:
             convert_wcs(data_info, converted, constants, logger)
