@@ -191,7 +191,7 @@ jobs:
               run: |
                 # The prefix is required for recent MacOS, because of System Integrity Protection.
                 # It's not necessary on Linux, but is harmless enough.
-                FFTW_DIR=$FFTW_DIR pip install -vvv .[test]
+                FFTW_DIR=$FFTW_DIR pip install -vvv .[test,roman]
 
             - name: Cache Roman optical-model data
               uses: actions/cache@v4

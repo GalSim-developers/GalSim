@@ -34,7 +34,8 @@ class RomanConstants:
     """Read the constants installed with the Roman reference data.
     """
     names = ('collecting_area', 'diameter', 'obscuration', 'pupil_plane_file', 'pupil_plane_scale',
-             'thermal_backgrounds', 'max_sun_angle')
+             'thermal_backgrounds', 'max_sun_angle', 'horizontal_gap', 'top_vertical_gap',
+             'bottom_vertical_gap')
 
     def __init__(self):
         self._read = LRU_Cache(self._read_file, maxsize=1)

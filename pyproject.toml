@@ -18,6 +18,7 @@ galsim_download_roman = "galsim.download_roman:run_main"
 
 [project.optional-dependencies]
 test = ["pytest", "pytest-xdist", "pytest-timeout", "scipy", "pyyaml"]
+roman = ["crds", "asdf-astropy"]
 
 [build-system]
 requires = ["numpy>=1.17", "pybind11>=2.2", "setuptools>=38"]
