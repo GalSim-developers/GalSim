@@ -501,7 +501,7 @@ def main(argv):
         os.mkdir('output')
 
     # Set up the task list
-    task_queue = Queue()
+    tasks = []
     seed = random_seed
     halo_id = 0
     first_obj_id = 0
@@ -528,7 +528,7 @@ def main(argv):
             # some extra info to pass through to the output queue.
             # Our extra info is just the file name that we use to write out which file finished.
             args = (file_name, mass, nobj, ud, truth_file_name, halo_id, first_obj_id)
-            task_queue.put( (args, file_name) )
+            tasks.append((args, file_name))
             # Need to step by the number of galaxies in each file to match the behavior
             # of the config parser.
             seed += nobj
@@ -539,9 +539,15 @@ def main(argv):
     # Each Process command starts up a parallel process that will keep checking the queue
     # for a new task. If there is one there, it grabs it and does it. If not, it waits
     # until there is one to grab. When it finds a 'STOP', it shuts down.
+    task_queue = Queue()
     done_queue = Queue()
     for k in range(nproc):
         Process(target=worker, args=(task_queue, done_queue)).start()
+
+    # Fill the task queue with the tasks we setup above.
+    # This should be done after all the workers start to avoid a runtime warning about fork().
+    for task in tasks:
+        task_queue.put(task)
 
     # In the meanwhile, the main process keeps going.  We pull each image off of the
     # done_queue and put it in the appropriate place on the main image.
