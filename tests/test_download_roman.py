@@ -1,10 +1,12 @@
 """Tests for installation of the optional Roman optical-model data."""
 
+from contextlib import contextmanager
 import csv
 import hashlib
 import json
 from io import BytesIO
 import logging
+import os
 import shutil
 from pathlib import Path
 import sys
@@ -13,6 +15,11 @@ from textwrap import dedent
 from unittest import mock
 
 import numpy as np
+import pytest
+
+pytest.importorskip('asdf')
+pytest.importorskip('asdf_astropy')
+pytest.importorskip('crds')
 
 import galsim
 from galsim import download_roman
@@ -111,6 +118,88 @@ def make_stpsf_2_2_data(data_dir):
     return prefixes
 
 
+def make_crds_references(cache, rmap_numbers):
+    """Write synthetic CRDS distortion references for the requested test maps.
+    """
+    import asdf
+    from astropy.modeling import models
+
+    cache.mkdir(exist_ok=True)
+
+    # Use very simple WCS tranforms without nonlinear terms.
+    # Gaps are 301 pixels in x and 820, 390 in y.
+    # The rmap=7 version shifts the v2 values by 1 arcsec relative to rmap=6.
+    references = {}
+    width = 4088
+    columns = (16, 13, 10, 1, 4, 7)
+    row_offsets = (0, width+820, 2*width+820+390)
+    for sca in range(1, 19):
+        row = (sca-1)%3
+        col = columns.index(sca-row)
+        v2_ref = 1400. + (col-3)*0.11*(width+301)
+        v3_ref = -1000. - 0.11*row_offsets[row]
+        for rmap_number in rmap_numbers:
+            v2 = models.Polynomial2D(1, c0_0=v2_ref+rmap_number-0.11*2043.5, c1_0=0.11)
+            v3 = models.Polynomial2D(1, c0_0=v3_ref-0.11*2043.5, c0_1=0.11)
+            transform = models.Mapping((0, 1, 0, 1)) | (v2 & v3)
+            reference = cache/f'roman_wfi_distortion_{rmap_number+2*(sca-1):04d}.asdf'
+            with asdf.AsdfFile({'roman': {'coordinate_distortion_transform': transform}}) as af:
+                af.write_to(reference)
+            references[rmap_number, sca] = reference
+    return references
+
+
+@contextmanager
+def mock_crds_downloads(root):
+    """Mock a small version of the CRDS download data, so the tests don't rely on
+    real URL requests.
+    """
+    import crds
+    from crds.client import api
+
+    cache = root/'crds'
+    references = make_crds_references(cache, (6, 7))
+
+    def write_mapping(name, header, selector):
+        header.update(name=name, observatory='ROMAN', derived_from='')
+        text = 'header = {\n' + ''.join(f'    {key!r}: {value!r},\n'
+                                      for key, value in header.items())
+        text += f'}}\nselector = {selector!r}\n'
+        checksum = hashlib.sha1(text.encode()).hexdigest()
+        text = text.replace('header = {\n', f"header = {{\n    'sha1sum': {checksum!r},\n")
+        (cache/name).write_text(text)
+
+    # CRDS's main versioning uses file names referred to as "contexts".
+    # The WCS information may be the same in multiple contexts, so we also keep track in the
+    # download code whether we already have the underlying wcs data name, called an rmap
+    # Here we have 3 contexts. Three of them refer to the same rmap number, and one has a
+    # different one.
+    context_maps = {91: 6, 92: 6, 93: 7, 94: 6}
+    for context_number, rmap_number in context_maps.items():
+        context = f'roman_{context_number:04d}.pmap'
+        instrument = f'roman_wfi_{context_number:04d}.imap'
+        distortion = f'roman_wfi_distortion_{rmap_number:04d}.rmap'
+        write_mapping(context, dict(mapping='PIPELINE', parkey=('ROMAN.META.INSTRUMENT.NAME',)),
+                      {'WFI': instrument})
+        write_mapping(instrument, dict(mapping='INSTRUMENT', instrument='WFI', parkey=('REFTYPE',)),
+                      {'DISTORTION': distortion})
+
+    def get_references(parameters, reftypes, context, observatory):
+        context_number = int(Path(context).stem.removeprefix('roman_'))
+        detector = parameters['ROMAN.META.INSTRUMENT.DETECTOR']
+        sca = int(detector[3:])
+        return {'distortion': str(references[context_maps[context_number], sca])}
+
+    def dump_mappings(context, mappings):
+        return {name: str(cache/name) for name in mappings}
+
+    # Mock the functions in crds to have it serve our fake files rather than real data.
+    with mock.patch.object(crds, 'get_default_context', return_value='roman_0093.pmap') as latest, \
+         mock.patch.object(api, 'dump_mappings', side_effect=dump_mappings), \
+         mock.patch.object(crds, 'getreferences', side_effect=get_references):
+        yield latest
+
+
 @timer
 def test_roman_download_args():
     """Check the downloader's argument parsing.
@@ -121,6 +210,7 @@ def test_roman_download_args():
     assert not args.nolink
     assert args.stpsf_2_3_dir is None
     assert args.stpsf_2_2_dir is None
+    assert args.crds_context is None
     assert not args.force
     assert not args.quiet
     assert args.verbosity == 2
@@ -139,6 +229,8 @@ def test_roman_download_args():
     assert download_roman.parse_args(['-q']).quiet
     assert download_roman.parse_args(['--quiet']).quiet
     assert download_roman.parse_args(['-v0']).quiet
+    for context in ('91', 'roman_0091.pmap'):
+        assert download_roman.parse_args(['--crds-context', context]).crds_context == context
     with assert_raises(SystemExit):
         download_roman.parse_args(['--verbosity', '4'])
     with assert_raises(SystemExit):
@@ -262,7 +354,7 @@ def test_download_roman():
     sky_tag = download_roman.data_info['sky_data']['tag']
     installed_version = dedent(f"""\
         2.3.0 2.2.0
-        - -
+        roman_0093.pmap roman_wfi_distortion_0007.rmap
         {sky_tag}
     """)
 
@@ -285,7 +377,8 @@ def test_download_roman():
     with mock.patch.object(download_roman, 'share_dir', str(root/'normal-share')), \
          mock.patch.dict(download_roman.data_info['sky_data'], sha256=checksum), \
          mock.patch.object(download_roman, 'urlopen',
-                           side_effect=lambda url: BytesIO(files[url])) as mock_urlopen:
+                           side_effect=lambda url: BytesIO(files[url])) as mock_urlopen, \
+         mock_crds_downloads(root):
         remove_handler()
         download_roman.main(['--dir', str(installed),
                              '--stpsf-2.3-dir', str(data_dir_2_3),
@@ -305,6 +398,7 @@ def test_download_roman():
         assert (installed/'Roman_throughputs.npz').is_file()
         assert (installed/'Roman_sky_spectra.npz').is_file()
         assert (installed/'roman_constants.json').is_file()
+        assert (installed/'Roman_wcs.fits').is_file()
 
         # If the files are already installed, it says so and exits without downloading or
         # converting anything.
@@ -371,7 +465,7 @@ def test_download_roman():
         args.force = False
         version_file.write_text(dedent(f"""\
             2.3.0
-            - -
+            roman_0093.pmap roman_wfi_distortion_0007.rmap
             {sky_tag}
         """))
         mock_urlopen.reset_mock()
@@ -403,6 +497,18 @@ def test_download_roman():
         assert filename.read_bytes() == before
         assert version_file.read_text() == installed_version
 
+        # If the CRDS conversion fails, it doesn't install anything.
+        # Any existing installed files are unchanged.
+        (data_dir_2_2/'version.txt').write_text('2.2.0\n')
+        filename.write_bytes(b'Existing optical data')
+        missing_reference = root/'missing-distortion.asdf'
+        with mock.patch('crds.getreferences', return_value={'distortion': str(missing_reference)}):
+            with assert_raises(FileNotFoundError) as error:
+                download_roman.download_roman(args, logger)
+        assert missing_reference.name in str(error.exception)
+        assert filename.read_bytes() == b'Existing optical data'
+        assert version_file.read_text() == installed_version
+
     # Release the test logger's handler before the next test.
     remove_handler()
 
@@ -419,7 +525,7 @@ def test_roman_download_links():
     sky_tag = download_roman.data_info['sky_data']['tag']
     installed_version = dedent(f"""\
         2.3.0 2.2.0
-        - -
+        roman_0093.pmap roman_wfi_distortion_0007.rmap
         {sky_tag}
     """)
     (alternate/'version.txt').write_text(installed_version)
@@ -431,7 +537,8 @@ def test_roman_download_links():
         shutil.rmtree(roman)
     logger = logging.getLogger('galsim')
 
-    with mock.patch.object(download_roman, 'share_dir', str(normal_share)):
+    with mock.patch.object(download_roman, 'share_dir', str(normal_share)), \
+         mock_crds_downloads(root):
         # If the requested dir to link to is just the normal location, no link is necessary.
         roman.mkdir(parents=True, exist_ok=True)
         (roman/'version.txt').write_text(installed_version)
@@ -482,6 +589,105 @@ def test_roman_download_links():
         download_roman.download_roman(args, logger)
         assert roman.is_symlink()
         assert roman.resolve() == alternate.resolve()
+
+
+@timer
+def test_update_crds():
+    """Test various ways that the CRDS data may need to be updated, independent of the STPSF data.
+    """
+    root = Path('output')
+    destination = root/'roman-wcs'/'roman'
+    destination.mkdir(parents=True, exist_ok=True)
+    filename = destination/'Roman_wcs.fits'
+    filename.unlink(missing_ok=True)
+    version_file = destination/'version.txt'
+    sky_tag = download_roman.data_info['sky_data']['tag']
+    version_file.write_text(dedent(f"""\
+        2.3.0 2.2.0
+        roman_0090.pmap roman_wfi_distortion_0005.rmap
+        {sky_tag}
+    """))
+    (destination/'roman_constants.json').write_text('{"max_sun_angle": 36}\n')
+    args = download_roman.parse_args(['--dir', str(destination), '--nolink', '--crds-context', '91'])
+    logger = logging.getLogger('galsim')
+
+    with mock_crds_downloads(root) as latest:
+        # At the start, context 90 is installed with rmap 5.
+        # The STPSF data is already "2.3.0 2.2.0", so download_roman ignores it and only
+        # updates the CRDS data.
+        with mock.patch.dict(os.environ):
+            os.environ.pop('CRDS_PATH', None)
+            download_roman.download_roman(args, logger)
+            assert os.environ['CRDS_PATH'] == str(Path.home()/'crds_cache')
+        assert version_file.read_text().splitlines() == [
+            '2.3.0 2.2.0', 'roman_0091.pmap roman_wfi_distortion_0006.rmap', sky_tag]
+        with pyfits.open(filename) as hdus:
+            assert hdus[0].header['DISTORTION_MAP'] == 'roman_wfi_distortion_0006.rmap'
+            assert hdus['WFI01'].header['ASDFFILE'] == 'roman_wfi_distortion_0006.asdf'
+
+        # The constants file still has any stpsf constants that were already there.
+        constants = json.loads((destination/'roman_constants.json').read_text())
+        assert constants['max_sun_angle'] == 36
+
+        # A newer context that uses the same map only updates the recorded context.
+        args.crds_context = None
+        latest.return_value = 'roman_0092.pmap'
+        with CaptureLog() as cl:
+            download_roman.download_roman(args, cl.logger)
+        assert 'uses the installed distortion map' in cl.output
+        assert version_file.read_text().splitlines()[1] == (
+            'roman_0092.pmap roman_wfi_distortion_0006.rmap')
+        with pyfits.open(filename) as hdus:
+            # The wcs file doesn't actually change, since the rmap didn't change.
+            # So the CRDS_CONTEXT here is still the one that was current when it was made.
+            assert hdus[0].header['CRDS_CONTEXT'] == 'roman_0091.pmap'
+            assert hdus[0].header['DISTORTION_MAP'] == 'roman_wfi_distortion_0006.rmap'
+            assert hdus['WFI01'].header['ASDFFILE'] == 'roman_wfi_distortion_0006.asdf'
+
+        # Repeating with the same current context doesn't update anything.
+        with CaptureLog() as cl:
+            download_roman.download_roman(args, cl.logger)
+        assert 'Roman WCS is already installed for CRDS context roman_0092.pmap' in cl.output
+
+        # A context that uses a new rmap file installs the new wcs information.
+        latest.return_value = 'roman_0093.pmap'
+        download_roman.download_roman(args, logger)
+        assert version_file.read_text().splitlines()[1] == (
+            'roman_0093.pmap roman_wfi_distortion_0007.rmap')
+        with pyfits.open(filename) as hdus:
+            assert hdus[0].header['CRDS_CONTEXT'] == 'roman_0093.pmap'
+            assert hdus[0].header['DISTORTION_MAP'] == 'roman_wfi_distortion_0007.rmap'
+            assert hdus['WFI01'].header['ASDFFILE'] == 'roman_wfi_distortion_0007.asdf'
+
+        # A new context can also revert to an older rmap.
+        latest.return_value = 'roman_0094.pmap'
+        download_roman.download_roman(args, logger)
+        assert version_file.read_text().splitlines()[1] == (
+            'roman_0094.pmap roman_wfi_distortion_0006.rmap')
+        with pyfits.open(filename) as hdus:
+            assert hdus[0].header['CRDS_CONTEXT'] == 'roman_0094.pmap'
+            assert hdus[0].header['DISTORTION_MAP'] == 'roman_wfi_distortion_0006.rmap'
+            assert hdus['WFI01'].header['ASDFFILE'] == 'roman_wfi_distortion_0006.asdf'
+
+        # If crds's default context is older than the current installed context, it doesn't
+        # revert the installation. Rather, it tells the user they should update their
+        # crds installation.
+        latest.return_value = 'roman_0092.pmap'
+        with CaptureLog() as cl:
+            download_roman.download_roman(args, cl.logger)
+        assert 'is newer than available context' in cl.output
+        assert version_file.read_text().splitlines()[1] == (
+            'roman_0094.pmap roman_wfi_distortion_0006.rmap')
+
+        # It's possible to roll-back to an older version by explicitly giving an older context.
+        download_roman.main(['--dir', str(destination), '--nolink', '--crds-context',
+                             'roman_0093.pmap', '-v1'])
+        assert version_file.read_text().splitlines()[1] == (
+            'roman_0093.pmap roman_wfi_distortion_0007.rmap')
+        with pyfits.open(filename) as hdus:
+            assert hdus[0].header['DISTORTION_MAP'] == 'roman_wfi_distortion_0007.rmap'
+            assert hdus['WFI01'].header['ASDFFILE'] == 'roman_wfi_distortion_0007.asdf'
+    remove_handler()
 
 
 @timer
@@ -712,6 +918,59 @@ def test_convert_sky_backgrounds():
         'Grism_1stOrder': 0.,
         'SNPrism': 0.,
     }
+
+
+@timer
+def test_convert_wcs():
+    """Check the conversion of the wcs from the CRDS format to GalSim's FITS format.
+    """
+    # Setup fake synthetic WCS files to test against.
+    root = Path('output')
+    output = root/'converted'
+    output.mkdir(exist_ok=True)
+    filename = output/'Roman_wcs.fits'
+    filename.unlink(missing_ok=True)
+    references = make_crds_references(root/'crds', (6,))
+    data_info = {
+        'crds_data': {
+            'context': 'roman_0091.pmap',
+            'distortion_map': 'roman_wfi_distortion_0006.rmap',
+            'crds_client_version': 'test',
+            'sources': [references[6, sca] for sca in range(1, 19)],
+        },
+        'filenames': [],
+    }
+    constants = {}
+    logger = logging.getLogger('galsim')
+    download_roman.convert_wcs(data_info, output, constants, logger)
+
+    assert data_info['filenames'] == [filename.name]
+    with pyfits.open(filename) as hdus:
+        header = hdus[0].header
+        # Check the WFI center position in the telescope frame.
+        np.testing.assert_allclose(header['WFI_CENTER_V2'], 1164.605, rtol=0, atol=1.e-8)
+        np.testing.assert_allclose(header['WFI_CENTER_V3'], -1524.113333333333, rtol=0, atol=1.e-8)
+
+        # There is one hdu per SCA.
+        assert [hdu.name for hdu in hdus[1:]] == [f'WFI{sca:02d}' for sca in range(1, 19)]
+
+        # Just grab one of them to compare.
+        wcs, _ = galsim.wcs.readFromFitsHeader(hdus['WFI01'].header)
+
+    # GalSim can use the converted TAN-SIP coefficients directly. The test fixture
+    # puts the center at GalSim pixel (2044.5, 2044.5) with 0.11 arcsec per pixel.
+    x, y = 3051.5, 1453.5
+    expected = [1406. + 0.11*(x-2044.5), -1000. + 0.11*(y-2044.5)]
+    np.testing.assert_allclose(wcs.xyToradec(x, y, units=galsim.arcsec), expected,
+                               rtol=0, atol=1.e-6)
+    np.testing.assert_allclose(wcs.radecToxy(*expected, units=galsim.arcsec), (x, y),
+                               rtol=0, atol=1.e-5)
+
+    # The average gaps are computed from the SCA geometry.
+    # These values are correct for the synthetic test fixture.
+    assert constants['horizontal_gap'] == 301
+    assert constants['top_vertical_gap'] == 820
+    assert constants['bottom_vertical_gap'] == 390
 
 
 @timer

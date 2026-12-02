@@ -33,6 +33,10 @@ files in the GalSim share directory (in a subdirectory called ``roman``).
 Running the command again automatically updates an outdated or incomplete installation.
 Use ``--force`` to reinstall the current version if files have become corrupted.
 
+This script has a couple extra dependencies that are not required for normal galsim usage,
+but are required to convert the Roman CRDS distortion maps to GalSim WCS objects.
+You can install these extra dependencies with ``pip install "galsim[roman]"``.
+
 We are currently using version 2.3.0 of the STPSF reference files, along with the
 higher-resolution central pupil masks from version 2.2.0. If these versions of the data
 have already been downloaded locally, you can use them directly with::

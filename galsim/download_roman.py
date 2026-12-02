@@ -19,9 +19,12 @@
 
 import argparse
 import csv
+import datetime
 import hashlib
 import json
+import os
 from pathlib import Path
+import re
 import shutil
 import sys
 import tarfile
@@ -29,6 +32,7 @@ from tempfile import TemporaryDirectory
 from urllib.request import urlopen
 
 import numpy as np
+import coord
 
 from .meta_data import share_dir
 from .download_cosmos import query_yes_no
@@ -383,6 +387,134 @@ def convert_sky_backgrounds(data_info, output_dir, constants, logger):
     constants['thermal_backgrounds'] = rates
 
 
+def _crds_distortion_map(context):
+    """Resolve the name of the Roman WFI distortion map, reusing cached CRDS mappings.
+    """
+    from crds.client import api
+    from crds.core import rmap
+
+    pipeline = api.dump_mappings(context, mappings=[context])[context]
+    instrument = rmap.load_mapping(pipeline).selector['WFI']
+    instrument = api.dump_mappings(context, mappings=[instrument])[instrument]
+    distortion_map = rmap.load_mapping(instrument).selector.get('DISTORTION', 'N/A')
+    if distortion_map == 'N/A':
+        raise ValueError(f'CRDS context {context} has no WFI distortion map.')
+    return distortion_map
+
+
+def _measure_sca_gaps(sca_wcs, n_pix, constants):
+    # For each neighboring pair, map each facing edge midpoint into the other
+    # detector's pixels. We average the gap measurement from the two directions,
+    # And also average over all SCA pairs that are relevant.
+    # The horizontal gaps all have (roughly) the same size, but the vertical gaps for
+    # the top row are wider than the ones on the bottom, so average these separately.
+
+    from .position import PositionD
+
+    # First SCA in each column, in science +x order.
+    columns = (16, 13, 10, 1, 4, 7)
+    horizontal_gaps = []
+    top_vertical_gaps = []
+    bottom_vertical_gaps = []
+    low, high, mid = 0.5, n_pix+0.5, (n_pix+1)/2
+
+    # Measure the mean horizontal gap
+    for left, right in zip(columns, columns[1:]):
+        for row in range(3):
+            a, b = sca_wcs[left+row], sca_wcs[right+row]
+            gap_from_left = a.toImage(b.toWorld(PositionD(low, mid))).x - high
+            gap_from_right = low - b.toImage(a.toWorld(PositionD(high, mid))).x
+            horizontal_gaps.append((gap_from_left + gap_from_right)/2)
+    mean_horizontal = np.mean(horizontal_gaps)
+
+    # Measure the mean vertical gaps
+    for top in columns:
+        a, b, c = sca_wcs[top], sca_wcs[top+1], sca_wcs[top+2]
+        gap_from_above = low - a.toImage(b.toWorld(PositionD(mid, high))).y
+        gap_from_below = b.toImage(a.toWorld(PositionD(mid, low))).y - high
+        top_vertical_gaps.append((gap_from_above + gap_from_below)/2.)
+
+        gap_from_above = low - b.toImage(c.toWorld(PositionD(mid, high))).y
+        gap_from_below = c.toImage(b.toWorld(PositionD(mid, low))).y - high
+        bottom_vertical_gaps.append((gap_from_above + gap_from_below)/2.)
+    mean_top_vertical = np.mean(top_vertical_gaps)
+    mean_bottom_vertical = np.mean(bottom_vertical_gaps)
+
+    # Round these to the nearest integer to avoid claiming too much precision for these.
+    constants['horizontal_gap'] = round(mean_horizontal)
+    constants['top_vertical_gap'] = round(mean_top_vertical)
+    constants['bottom_vertical_gap'] = round(mean_bottom_vertical)
+
+
+def convert_wcs(data_info, output_dir, constants, logger):
+    """Convert the downloaded detector-to-telescope transforms to TAN-SIP.
+    """
+    import asdf
+    from .bounds import BoundsI
+    from .fitswcs import FittedSIPWCS
+    from .roman import n_pix
+
+    info = data_info['crds_data']
+    logger.info('Converting Roman WCS from CRDS context %s (%s) into a Tan-SIP WCS.',
+                info['context'], info['distortion_map'])
+    x, y = np.meshgrid(np.linspace(1., n_pix, 11), np.linspace(1., n_pix, 11))
+    x, y = x.ravel(), y.ravel()
+    center_pixel = (n_pix-1)/2
+    bounds = BoundsI(1, n_pix, 1, n_pix)
+    primary = pyfits.PrimaryHDU()
+    primary.header['HIERARCH CRDS_CONTEXT'] = info['context']
+    primary.header['HIERARCH DISTORTION_MAP'] = info['distortion_map']
+    primary.header['HIERARCH CRDS_VERSION'] = info['crds_client_version']
+    hdus = [primary]
+    sca_centers = []
+    sca_wcs = {}
+    for sca, filename in enumerate(info['sources'], 1):
+        name = f'WFI{sca:02d}'
+        logger.debug('Converting Roman distortion for WFI%02d from %s', sca, filename.name)
+        with asdf.open(filename, ignore_unrecognized_tag=True,
+                       ignore_missing_extensions=True) as af:
+            transform = af['roman']['coordinate_distortion_transform']
+            # CRDS uses 0-based science pixels and spherical V2/V3 in arcseconds.
+            v2, v3 = transform(x-1, y-1)
+            v2_center, v3_center = transform(center_pixel, center_pixel)
+        sca_centers.append((v2_center, v3_center))
+
+        # In the CRDS distortion model, V2 is longitude and V3 is latitude in the coordinate
+        # system where the boresight is at (0,0).
+        # cf. https://www.stsci.edu/files/live/sites/www/files/home/jwst/documentation/technical-documents/_documents/JWST-STScI-001550.pdf#page=23
+        # The real boresight direction and telescope roll angle will be applied in getWCS().
+        # For now this is all just relative to the telescope coordinates.
+        center = coord.CelestialCoord(v2_center*coord.arcsec, v3_center*coord.arcsec)
+
+        # Fit a Tan-SIP WCS to the (x,y) -> (u,v) mappnig.
+        # With order=5, the max error relative to the original CRDS mapping is about 5e-8 arcsec.
+        wcs = FittedSIPWCS(x, y, np.deg2rad(v2/3600), np.deg2rad(v3/3600),
+                           order=5, center=center)
+        sca_wcs[sca] = wcs
+
+        # Write this to a FITS header. One hdu per SCA.
+        hdu = pyfits.ImageHDU(name=name)
+        wcs.writeToFitsHeader(hdu.header, bounds)
+        hdu.header['ASDFFILE'] = filename.name
+        hdus.append(hdu)
+
+    # Define the focal-plane center as the mean V2 and V3 of the 18 SCA centers.
+    v2_cen, v3_cen = np.mean(sca_centers, axis=0)
+    primary.header['HIERARCH WFI_CENTER_V2'] = v2_cen
+    primary.header['HIERARCH WFI_CENTER_V3'] = v3_cen
+
+    # Measure the mean gap sizes in effective pixels and store them in constants.
+    # These numbers used to be used by _calculate_minmax_pix in roman_wcs.py.
+    # We now use the actual gap around each SCA there, but the average numbers seem
+    # like they might still be useful metadata, so we calculate them here and put
+    # them in the constants file.
+    _measure_sca_gaps(sca_wcs, n_pix, constants)
+
+    name = 'Roman_wcs.fits'
+    pyfits.HDUList(hdus).writeto(output_dir/name)
+    data_info['filenames'].append(name)
+
+
 def write_constants(data_info, output_dir, constants, logger):
     """Write the constants collected during conversion.
     """
@@ -405,6 +537,9 @@ def parse_args(command_args):
                         help='Reuse local v2.3.0 STPSF data, or offer to download and save it here')
     parser.add_argument('--stpsf-2.2-dir', dest='stpsf_2_2_dir', type=Path,
                         help='Reuse local v2.2.0 STPSF data, or offer to download and save it here')
+    parser.add_argument('--crds-context', metavar='CONTEXT',
+                        help='Use a Roman CRDS context for the WCS, e.g. 93 or roman_0093.pmap '
+                             '[default: latest]')
     parser.add_argument('-f', '--force', action='store_true',
                         help='Reinstall already installed data')
     parser.add_argument('-q', '--quiet', action='store_true',
@@ -481,6 +616,64 @@ def _download_stpsf_data(version, info, work_dir, quiet, logger):
     return data_dir
 
 
+def _check_crds_data(context, logger):
+    """Resolve the requested CRDS context and its WFI distortion map.
+    """
+    try:
+        import asdf_astropy  # Required for ASDF to deserialize the Astropy model.
+        import crds
+        from crds.client import api
+    except ImportError as error:
+        raise ImportError('Roman WCS installation requires CRDS and asdf-astropy. '
+                          'Install them with pip install "galsim[roman]".') from error
+
+    if 'CRDS_PATH' not in os.environ:
+        cache_dir = str(Path.home()/'crds_cache')
+        os.environ['CRDS_PATH'] = cache_dir
+        logger.warning('CRDS_PATH is unset in your environment. The default CRDS cache is %s. '
+                       'Set CRDS_PATH to use a different location.', cache_dir)
+    api.set_crds_server(os.environ.get('CRDS_SERVER_URL', 'https://roman-crds.stsci.edu'))
+    if context is None:
+        context = crds.get_default_context('roman')
+    elif re.fullmatch(r'[0-9]+', context):
+        context = f'roman_{int(context):04d}.pmap'
+    elif re.fullmatch(r'roman_[0-9]{4,}\.pmap', context):
+        # Provided context is valid.
+        pass
+    else:
+        raise ValueError(f'Invalid Roman CRDS context {context!r}. '
+                         'Use a number such as 93 or a filename such as roman_0093.pmap.')
+
+    return context, _crds_distortion_map(context)
+
+
+def _download_crds_data(info, logger):
+    """Get the CRDS references for a WCS update, reusing files in the CRDS cache.
+    """
+    import crds
+    from .roman import n_sca
+
+    context = info['context']
+    distortion_map = info['distortion_map']
+    info['crds_client_version'] = crds.__version__
+    logger.info('Getting Roman WCS references for CRDS context %s (%s).', context, distortion_map)
+    # Use a single calibration set for all simulations. The simulated observing date only
+    # determines visibility and orientation, and is independent of reference selection.
+    parameters = {
+        'ROMAN.META.INSTRUMENT.NAME': 'WFI',
+        'ROMAN.META.INSTRUMENT.OPTICAL_ELEMENT': 'F129',
+        'ROMAN.META.EXPOSURE.START_TIME': datetime.datetime.now(datetime.timezone.utc).strftime(
+            '%Y-%m-%dT%H:%M:%S'),
+    }
+    sources = []
+    for sca in range(1, n_sca+1):
+        parameters['ROMAN.META.INSTRUMENT.DETECTOR'] = f'WFI{sca:02d}'
+        refs = crds.getreferences(parameters, reftypes=['distortion'], context=context,
+                                  observatory='roman')
+        sources.append(Path(refs['distortion']))
+    return sources
+
+
 def _download_sky_data(info, work_dir, logger):
     """Download and verify the prebuilt Roman sky spectra.
 
@@ -542,7 +735,9 @@ def download_roman(args, logger):
            contains all the bandpass information for all bands.
         5. Roman_sky_spectra.npz
            contains spectra for sky backgrounds, including both zodiacal and diffuse light.
-        6. roman_constants.json
+        6. Roman_wcs.fits
+           contains WCS solutions in the telescope frame for each SCA.
+        7. roman_constants.json
            has various constants that we make accessible as attributes of galsim.roman.
     """
     stpsf_data = data_info['stpsf_data']
@@ -562,10 +757,10 @@ def download_roman(args, logger):
     if version_file.is_file():
         with version_file.open() as stream:
             current_stpsf_version = stream.readline().strip()
-            stream.readline()  # Reserved for telescope calibration versions.
+            current_crds_context, current_distortion_map = stream.readline().split()
             current_sky_tag = stream.readline().strip()
     else:
-        current_stpsf_version = current_sky_tag = ''
+        current_stpsf_version = current_crds_context = current_distortion_map = current_sky_tag = ''
 
     # If the version file indicates that the STPSF data is current, we'll skip that.
     install_stpsf_data = args.force or current_stpsf_version != installed_version
@@ -573,13 +768,40 @@ def download_roman(args, logger):
         logger.warning('Roman optical-model data are already installed in %s.'%destination +
                        'Use --force to replace them.')
 
+    # CRDS is a little more complicated. We need to resolve what context is being requested
+    # and then see if that has a newer WCS version. The WCS version is indicated by the
+    # name of the distortion_map.
+    crds_context, distortion_map = _check_crds_data(args.crds_context, logger)
+    install_crds_data = args.force or distortion_map != current_distortion_map
+    if args.crds_context is None and crds_context < current_crds_context:
+        logger.warning('Installed Roman WCS from context %s is newer than available context %s. '
+                       'Update CRDS and refresh the Roman CRDS cache.',
+                       current_crds_context, crds_context)
+        crds_context = current_crds_context
+        distortion_map = current_distortion_map
+        install_crds_data = False
+    elif not install_crds_data:
+        if crds_context == current_crds_context:
+            logger.info('Roman WCS is already installed for CRDS context %s.', crds_context)
+        else:
+            logger.info('CRDS context %s uses the installed distortion map %s.'
+                        'No update is necessary.',
+                        crds_context, distortion_map)
+
     install_sky_data = args.force or sky_tag != current_sky_tag
     if not install_sky_data:
         logger.info('Roman sky spectra from %s are already installed.', sky_tag)
 
     # If we don't have to install anything new, just update the symlink (if needed) and quit.
-    version_contents = f'{installed_version}\n- -\n{sky_tag}\n'
-    if not (install_stpsf_data or install_sky_data):
+    version_contents = f'{installed_version}\n{crds_context} {distortion_map}\n{sky_tag}\n'
+    if not (install_stpsf_data or install_crds_data or install_sky_data):
+        if crds_context != current_crds_context:
+            # Slightly paranoid pattern - write to a temporary location and then move it
+            # like we normally do to avoid any corruption from an interrupted write.
+            with TemporaryDirectory(dir=destination) as temporary:
+                staged_version = Path(temporary)/version_file.name
+                staged_version.write_text(version_contents)
+                staged_version.replace(version_file)
         if not args.nolink:
             _link_data(destination, args, logger)
         return
@@ -603,6 +825,11 @@ def download_roman(args, logger):
                 if info['data_dir'] is None:
                     return
 
+        if install_crds_data:
+            crds_data = {'context': crds_context, 'distortion_map': distortion_map}
+            crds_data['sources'] = _download_crds_data(crds_data, logger)
+            data_info['crds_data'] = crds_data
+
         if install_sky_data:
             sky_data = data_info['sky_data']
             sky_data['source'] = _download_sky_data(sky_data, work_dir, logger)
@@ -619,13 +846,16 @@ def download_roman(args, logger):
             convert_highres_pupils(data_info, converted, constants, logger)
             convert_throughputs(data_info, converted, constants, logger)
 
+        if install_crds_data:
+            convert_wcs(data_info, converted, constants, logger)
+
         if install_sky_data:
             convert_sky_backgrounds(data_info, converted, constants, logger)
 
         # This is last. It writes any constants accumulated along the way to the constants file.
         installed_constants = destination/'roman_constants.json'
         # Preserve constants from any data sources that were already current.
-        if (not (install_stpsf_data and install_sky_data)
+        if (not (install_stpsf_data and install_crds_data and install_sky_data)
                 and installed_constants.is_file()):
             with installed_constants.open() as stream:
                 constants = {**json.load(stream), **constants}
