@@ -425,7 +425,7 @@ def main(argv):
         # capacitance effect is modeled as a linear effect that is described as a convolution of a
         # 3x3 kernel with the image.  The Roman IPC routine knows about the kernel already, so the
         # user does not have to supply it.
-        roman.applyIPC(full_image)
+        roman.applyIPC(full_image, SCA=use_SCA)
         logger.debug('Applied interpixel capacitance to {0}-band image'.format(filter_name))
 
         # 5) Adding read noise:

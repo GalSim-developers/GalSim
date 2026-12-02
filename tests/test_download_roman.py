@@ -84,6 +84,14 @@ def make_stpsf_2_3_data(data_dir, waves):
             header['PUPLSCAL'] = 0.002+sca*1.e-6
             filename = pupil_dir/f'RST_WFI_pupil_{band}_WFI{sca:02d}_allfieldpoints.fits.gz'
             pyfits.writeto(filename, pupils, header, overwrite=True)
+
+    ipc = [pyfits.PrimaryHDU()]
+    for sca in range(1, 19):
+        kernel = np.array([[0.001, 0.012, 0.001],
+                           [0.013, 0.94, 0.015],
+                           [0.001, 0.016+0.0002*sca, 0.001]])
+        ipc.append(pyfits.ImageHDU(kernel, name=f'WFI{sca:02d}'))
+    pyfits.HDUList(ipc).writeto(data_dir/'WFI'/'ipc_kernel_by_det.fits')
     return tables, pupil_bands
 
 
@@ -396,6 +404,7 @@ def test_download_roman():
         assert len(list(installed.glob('Roman_pupils_*.npz'))) == 18 * len(pupils)
         assert len(list(installed.glob('RST_HighresPupil_*.fits.gz'))) == 18 * len(prefixes)
         assert (installed/'Roman_throughputs.npz').is_file()
+        assert (installed/'Roman_ipc_kernels.npz').is_file()
         assert (installed/'Roman_sky_spectra.npz').is_file()
         assert (installed/'roman_constants.json').is_file()
         assert (installed/'Roman_wcs.fits').is_file()

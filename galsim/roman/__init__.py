@@ -35,7 +35,7 @@ class RomanConstants:
     """
     names = ('collecting_area', 'diameter', 'obscuration', 'pupil_plane_file', 'pupil_plane_scale',
              'thermal_backgrounds', 'max_sun_angle', 'horizontal_gap', 'top_vertical_gap',
-             'bottom_vertical_gap')
+             'bottom_vertical_gap', 'ipc_kernel')
 
     def __init__(self):
         self._read = LRU_Cache(self._read_file, maxsize=1)
@@ -60,6 +60,8 @@ class RomanConstants:
             return os.path.join(dir, value)
         elif name == 'max_sun_angle':
             return value * degrees
+        elif name == 'ipc_kernel':
+            return Image(np.array(value))
         else:
             return value
 
@@ -75,7 +77,6 @@ def __dir__():
     return sorted(set(globals()).union(_constants.names))
 
 # Some other attributes that we keep available for making Roman simulations:
-
 gain = 1.0
 pixel_scale = 0.11  # arcsec / pixel
 exptime = 139.8  # s
@@ -84,9 +85,13 @@ nonlinearity_beta = -6.e-7
 reciprocity_alpha = 0.0065
 read_noise = 8.5 # e-
 n_dithers = 6
-
-# Physical pixel size
 pixel_scale_mm = 0.01 # mm
+stray_light_fraction = 0.1
+n_sca = 18
+n_pix_tot = 4096
+n_pix = 4088
+jitter_rms = 0.014
+charge_diffusion = 0.1
 
 # The separation between long and short waves is historical. Now there are reference files
 # for each filter separately, but we preserve the old names in case people were using them.
@@ -120,27 +125,14 @@ def normalize_filter(filter):
     """
     return galsim_filter_name.get(filter, filter)
 
-stray_light_fraction = 0.1
-
-# IPC kernel is unnormalized at first.  We will normalize it.
-ipc_kernel = np.array([ [0.001269938, 0.015399776, 0.001199862], \
-                        [0.013800177, 1.0, 0.015600367], \
-                        [0.001270391, 0.016129619, 0.001200137] ])
-ipc_kernel /= np.sum(ipc_kernel)
-ipc_kernel = Image(ipc_kernel)
-
+# There are updates to the persistence model from the project, but we haven't tried
+# to normalize their latest model to either of these sets of parameters...
 persistence_coefficients = np.array([0.045707683,0.014959818,0.009115737,0.00656769,0.005135571,0.004217028,0.003577534,0.003106601])/100.
 
 # parameters in the fermi model = [ A, x0, dx, a, r, half_well]
 # The following parameters are for H4RG-lo, the conservative model for low influence level x.
 # The info and implementation can be found in roman_detectors.applyPersistence() and roman_detectors.fermi_linear().
 persistence_fermi_parameters = np.array([0.017, 60000., 50000., 0.045, 1., 50000.])
-
-n_sca = 18
-n_pix_tot = 4096
-n_pix = 4088
-jitter_rms = 0.014
-charge_diffusion = 0.1
 
 from .roman_bandpass import getBandpass, getBandpasses
 from .roman_backgrounds import getSkyLevel

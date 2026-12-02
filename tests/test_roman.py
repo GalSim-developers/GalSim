@@ -535,6 +535,24 @@ def test_roman_detectors():
         im_2.array, im_1.array,
         err_msg='IPC results depend on function used.')
 
+    # We now have IPC kernels specific to each SCA.
+    # Sanity check that they are all different from each other, and the mean is ipc_kernel.
+    impulse = galsim.ImageD(5, 5)
+    impulse.setValue(3, 3, 1.)
+    ipc_images = []
+    for sca in range(1, galsim.roman.n_sca+1):
+        ipc_image = impulse.copy()
+        galsim.roman.applyIPC(ipc_image, SCA=sca)
+        np.testing.assert_allclose(ipc_image.array.sum(), 1.)
+        ipc_images.append(ipc_image.array)
+    assert not np.array_equal(ipc_images[0], ipc_images[-1])
+    default_ipc = impulse.copy()
+    galsim.roman.applyIPC(default_ipc)
+    np.testing.assert_allclose(default_ipc.array, np.mean(ipc_images, axis=0))
+
+    # Error to give an invalid SCA.
+    assert_raises(galsim.GalSimRangeError, galsim.roman.applyIPC, impulse, SCA=0)
+
     # Finally, just check that this runs.
     # (Accuracy of component functionality is all tested elsewhere.)
     ntest = 10  # number of exposures for this test
@@ -748,11 +766,6 @@ def test_roman_basic_numbers():
     ref_pupil_plane_file = os.path.join(
             galsim.meta_data.share_dir, 'roman', 'RST_HighresPupil_F129_WFI02.fits.gz')
     ref_stray_light_fraction = 0.1
-    ref_ipc_kernel = np.array([ [0.001269938, 0.015399776, 0.001199862],
-                                [0.013800177, 1.0,         0.015600367],
-                                [0.001270391, 0.016129619, 0.001200137] ])
-    ref_ipc_kernel /= np.sum(ref_ipc_kernel)
-    ref_ipc_kernel = galsim.Image(ref_ipc_kernel)
     ref_persistence_coefficients = np.array(
         [0.045707683,0.014959818,0.009115737,0.00656769,0.005135571,
          0.004217028,0.003577534,0.003106601])/100.
@@ -779,7 +792,6 @@ def test_roman_basic_numbers():
         assert galsim.roman.thermal_backgrounds[key]==ref_thermal_backgrounds[key]
     assert galsim.roman.pupil_plane_file==ref_pupil_plane_file
     assert galsim.roman.stray_light_fraction==ref_stray_light_fraction
-    np.testing.assert_array_equal(ref_ipc_kernel, galsim.roman.ipc_kernel)
     np.testing.assert_array_equal(ref_persistence_coefficients,
                                   galsim.roman.persistence_coefficients)
     np.testing.assert_array_equal(ref_persistence_fermi_parameters,
@@ -1271,7 +1283,7 @@ def test_config_sca():
         sky_image += dc
         im2.addNoise(galsim.DeviateNoise(galsim.PoissonDeviate(rng, dc)))
         galsim.roman.applyNonlinearity(im2)
-        galsim.roman.applyIPC(im2)
+        galsim.roman.applyIPC(im2, SCA=5)
         im2.addNoise(galsim.GaussianNoise(rng, sigma=galsim.roman.read_noise))
         im2 /= galsim.roman.gain
         im2.quantize()
@@ -1309,7 +1321,7 @@ def test_config_sca():
         sky_image += dc
         im2.addNoise(galsim.DeviateNoise(galsim.PoissonDeviate(rng, dc)))
         galsim.roman.applyNonlinearity(im2)
-        galsim.roman.applyIPC(im2)
+        galsim.roman.applyIPC(im2, SCA=5)
         im2.addNoise(galsim.GaussianNoise(rng, sigma=galsim.roman.read_noise))
         im2 /= galsim.roman.gain
         im2.quantize()

@@ -28,11 +28,12 @@ import os
 from . import exptime, persistence_coefficients, nonlinearity_beta
 from . import dark_current, read_noise, gain
 from . import reciprocity_alpha
-from . import ipc_kernel
+from . import n_sca
 from . import persistence_fermi_parameters
 
 from .. import BaseDeviate, PoissonNoise, DeviateNoise, GaussianNoise, PoissonDeviate
-from .. import GalSimValueError
+from .. import GalSimValueError, GalSimRangeError, Image, meta_data
+from ..utilities import LRU_Cache
 
 
 def NLfunc(x):
@@ -77,7 +78,16 @@ Parameters:
 """.format(exptime=exptime)
 
 
-def applyIPC(img, edge_treatment='extend', fill_value=None):
+@LRU_Cache
+def _read_ipc_kernels(filename):
+    if not os.path.isfile(filename):
+        raise FileNotFoundError('Roman IPC kernels are missing. Run galsim_download_roman '
+                                '--force to install them.')
+    with np.load(filename) as data:
+        return data['kernels']
+
+
+def applyIPC(img, edge_treatment='extend', fill_value=None, SCA=None):
     """
     Applies the effect of interpixel capacitance (IPC) to the Image instance.
 
@@ -95,8 +105,19 @@ def applyIPC(img, edge_treatment='extend', fill_value=None):
                             edge_treatment is 'crop'. If unspecified or set to 'None', the
                             original pixel values are retained at the edges. If
                             edge_treatment is not 'crop', then this is ignored.
+        SCA:                Detector number (1–18). If None, use the mean of the detector
+                            kernels. [default: None]
     """
-    img.applyIPC(ipc_kernel, edge_treatment=edge_treatment, fill_value=fill_value)
+    from .. import roman
+
+    if SCA is None:
+        kernel = roman.ipc_kernel
+    else:
+        if not isinstance(SCA, (int, np.integer)) or not 1 <= SCA <= n_sca:
+            raise GalSimRangeError("Invalid SCA.", SCA, 1, n_sca)
+        filename = os.path.join(meta_data.share_dir, 'roman', 'Roman_ipc_kernels.npz')
+        kernel = Image(_read_ipc_kernels(filename)[SCA-1])
+    img.applyIPC(kernel, edge_treatment=edge_treatment, fill_value=fill_value)
 
 def applyPersistence(img, prev_exposures, method='fermi'):
     if not hasattr(prev_exposures,'__iter__'):
