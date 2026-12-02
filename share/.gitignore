@@ -5,6 +5,7 @@ roman/Roman_postSCIPA_aberrations_*.npz
 roman/Roman_pupils_*.npz
 roman/Roman_throughputs.npz
 roman/Roman_sky_spectra.npz
+roman/Roman_wcs.fits
 roman/roman_constants.json
 roman/RST_WIM_*_WFI*.fits.gz
 roman/RST_HighresPupil_*_WFI*.fits.gz

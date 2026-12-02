@@ -31,9 +31,8 @@ rng = galsim.BaseDeviate(1234)
 
 WCS = galsim.roman.getWCS(world_pos  = galsim.CelestialCoord(ra=-90*galsim.degrees, \
                                                     dec=-50*galsim.degrees), 
-                          PA          = 0.*galsim.degrees, 
-                          SCAs        = [1],
-                          PA_is_FPA   = True
+                          telescope_PA = 30*galsim.degrees,
+                          SCAs        = [1]
                          )[1]
 
 sed_ = star_sed.withMagnitude(mag, bandpass)

@@ -115,6 +115,10 @@ def getPSF(SCA, bandpass,
             SCA, bandpass, SCA_pos=image_pos, wcs=wcs, boresight=boresight,
             telescope_PA=pa_v3 * galsim.degrees)
 
+    If you are using a WCS that comes from the galsim.roman.getWCS() function, then it
+    has the boresight and telescope_PA values stored as attributes. You can just provide
+    the wcs and it will use the correct values automatically.
+
     The reference files for the aberrations provide values at a range of wavelengths. We
     interpolate these values to the requested wavelength. The nominal coefficients are
     in meters, in the entrance pupil coordinate frame.
@@ -255,6 +259,12 @@ def getPSF(SCA, bandpass,
 
     if not isinstance(wavelength, (Bandpass, float, type(None))):
         raise TypeError("wavelength should either be a Bandpass, float, or None.")
+
+    # If this is a wcs from getWCS(), it has boresight and telescopy_PA as attributes,
+    # which we can use here.
+    if boresight is None and telescope_PA is None:
+        boresight = getattr(wcs, 'boresight', None)
+        telescope_PA = getattr(wcs, 'telescope_PA', None)
 
     # Attitude information must include both boresight and telescope_PA.
     if (boresight is None) != (telescope_PA is None):
