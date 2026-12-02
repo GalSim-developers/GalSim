@@ -298,7 +298,7 @@ class RomanSCAImageBuilder(ScatteredImageBuilder):
         # TODO: Add read_noise1
         if self.ipc:
             logger.debug("Applying IPC")
-            applyIPC(image)
+            applyIPC(image, SCA=self.sca)
 
         if self.read_noise:
             logger.debug("Adding read noise %s",read_noise)
