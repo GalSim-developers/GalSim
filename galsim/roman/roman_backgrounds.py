@@ -71,10 +71,13 @@ def getSkyLevel(bandpass, world_pos, exptime=None, epoch=2025, date=None):
     Multiply the result by the pixel area to get e-/pix, or use `BaseWCS.makeSkyImage`
     to account for the changing pixel area across a distorted detector.
 
+    If the requested position is invalid for the given date (because it is pointing too much
+    either toward or away from the Sun), this function will raise a GalSimValueError.
+
     Parameters:
         bandpass:   A Bandpass object.
-        world_pos:  The sky position, given as a CelestialCoord object. If a date is supplied,
-                    the position must lie within Roman's allowed range of solar elongations.
+        world_pos:  The sky position, given as a CelestialCoord object, at which to evaluate
+                    the background spectrum.
         exptime:    Exposure time in seconds.  If None, use the default Roman exposure time.
                     [default: None]
         epoch:      The epoch to be used for estimating the obliquity of the ecliptic when
@@ -88,7 +91,7 @@ def getSkyLevel(bandpass, world_pos, exptime=None, epoch=2025, date=None):
     Returns:
         the expected sky level in e-/arcsec^2.
     """
-    from . import allowedPos, collecting_area
+    from . import collecting_area
     from . import exptime as default_exptime
 
     if exptime is None:
@@ -97,9 +100,6 @@ def getSkyLevel(bandpass, world_pos, exptime=None, epoch=2025, date=None):
     if date is None:
         solar_offset = 90.*degrees
     else:
-        if not allowedPos(world_pos, date):
-            raise GalSimValueError("world_pos is outside Roman's solar elongation limits.",
-                                   world_pos)
         epoch = date.year
         solar_offset, _ = world_pos.ecliptic(epoch=epoch, date=date)
     longitude, latitude = world_pos.ecliptic(epoch=epoch)
@@ -108,6 +108,21 @@ def getSkyLevel(bandpass, world_pos, exptime=None, epoch=2025, date=None):
     data = _read_bkg_spectra(filename)
     zodiacal_axes = (data['longitudes'], data['latitudes'], data['solar_offsets'])
     zodiacal_position = (longitude.deg % 360, latitude.deg, solar_offset.deg)
+
+    if date is not None:
+        # The data include a map of the valid range of solar_offset as a function of
+        # latitude and longitude. It's not really another "spectrum", but it interpolates
+        # the same way, so we can use the existing _interpolate_spectrum function to get
+        # the allowed range.
+        coverage = _interpolate_spectrum(zodiacal_axes[:2], data['zodiacal_coverage'],
+                                        zodiacal_position[:2])
+        # Different limits for toward vs away from the sun.
+        lower, upper = coverage[0 if solar_offset.deg < 0 else 1]
+        if not lower <= solar_offset.deg <= upper:
+            raise GalSimValueError(
+                "This pointing is invalid on this date. No available zodiacal light spectrum",
+                (world_pos, date))
+
     flux_density = _interpolate_spectrum(zodiacal_axes, data['zodiacal_spectra'], zodiacal_position)
 
     galactic_lon, galactic_lat = world_pos.galactic()

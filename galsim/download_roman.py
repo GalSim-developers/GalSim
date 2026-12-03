@@ -79,7 +79,7 @@ data_info = {
     'sky_data': {
         # Built from the STScI cache by devel/roman/build_sky_spectra.py.
         'tag': 'v2.8.5',
-        'sha256': '8686c2f44ab8388304f79a5b1e51d86ee32df25fcf96df365826b9dcb36a80cc',
+        'sha256': 'ee7eb65d041fb582a2637556df8472b84feda4bcf2fad2eac8294f3371152ecf',
     },
     'technical_data': {
         # The collecting area isn't included in the stpsf data files, but it is derivable from
