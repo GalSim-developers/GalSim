@@ -18,5 +18,6 @@
 
 from .deprecated import depr
 from .roman import *
+from .roman import __getattr__
 
 depr('galsim.wfirst', 2.3, 'galsim.roman')

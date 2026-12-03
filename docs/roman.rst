@@ -15,6 +15,49 @@ The demo script demo13.py illustrates the use of most of this functionality.
     not automatically imported when you ``import galsim``.
 
 
+Downloading the Roman PSF data
+==============================
+
+The Roman module uses a lot of official data that comes from the Roman project at
+Space Telescope. Specifically, the STPSF data files described in the STPSF documentation:
+https://stpsf.readthedocs.io/en/latest/installation.html
+Rather than include these files in the galsim repo, we let users download them if they want.
+If you try to do something in galsim.roman that needs these data, you will get an error
+instructing you to call::
+
+    galsim_download_roman
+
+This downloads the necessary data from a number of locations including the official
+STPSF reference data archive, CRDS, as well as a few other urls. It then converts the
+data into formats that GalSim needs and saves the final converted files in the GalSim
+share directory (in a subdirectory called ``roman``).
+Running the command again checks the installed files and updates them as needed.
+Use ``--force`` to reinstall the current versions if any files are missing or corrupted.
+
+This script has a couple extra dependencies that are not required for normal galsim usage,
+but are required to convert the Roman CRDS distortion maps to GalSim WCS objects.
+You can install these extra dependencies with ``pip install "galsim[roman]"``.
+
+We are currently using version 2.3.0 of the STPSF reference files, along with the
+higher-resolution central pupil masks from version 2.2.0. If these versions of the data
+have already been downloaded locally, you can use them directly with::
+
+    galsim_download_roman --stpsf-2.3-dir /path/to/stpsf-data-2.3.0 \
+                          --stpsf-2.2-dir /path/to/stpsf-data-2.2.0
+
+This will still do the necessary conversions, but it won't download anything for
+the data that comes from these archives. (It will still check CRDS and other urls
+and download those data as needed.) If either directory is missing or empty, the command
+will offer to download the data and save it there, which may be easier than downloading
+and unpacking the tarball manually.
+
+Run::
+
+    galsim_download_roman --help
+
+to see the other available options.
+
+
 Module-level Attributes
 =======================
 
@@ -34,6 +77,9 @@ inferred based on the capacitance.  To use a common language with that for CCDs,
 to quantities measured in units of e-/pixel, but for some detector non-idealities, it is important
 to keep in mind that it is voltage that is sensed.
 
+Many of these constants require running ``galsim_download_roman`` before they will be
+accessibly. See `Downloading the Roman PSF data` for details.
+
 gain
     The gain for all SCAs (sensor chip assemblies) is expected to be the roughly the same,
     and we currently have no information about how different they will be, so this is a
@@ -49,6 +95,9 @@ diameter
 
 obscuration
     The linear obscuration of the telescope, expressed as a fraction of the diameter.
+    This is an approximate estimate based on the real pupil plane images. We don't use
+    this number for anything in normal operations, but it is available if you want to
+    make an approximate analytic pupil plane rather than use the provided images.
 
 collecting_area
     The actual collecting area after accounting for obscuration, struts, etc. in
@@ -90,23 +139,32 @@ read_noise
     based on improved behavior of newer detectors which have lower CDS noise.
 
 thermal_backgrounds
-    The thermal backgrounds (in units of e-/pix/s) are based on a temperature
-    of 282 K, but this plan might change in future.  The thermal backgrounds
+    The thermal backgrounds (in units of e-/pix/s) are from NASA's WFI imaging
+    background table. The thermal backgrounds
     depend on the band, so this is not a single number; instead, it's a
     dictionary that is accessed by the name of the optical band, e.g.,
     ``galsim.roman.thermal_backgrounds['F184']`` (where the names of the
     bandpasses can be obtained using the `getBandpasses` routine described
     below).
+    Note: The rates for the prism and grism are set to zero, since we could not find
+    any published values for those elements.
 
 pupil_plane_file
-    There is actually a separate file for each SCA giving the pupil plane mask
-    for the Roman telescope as seen from the center of each SCA.  When building
-    the PSF with galsim.roman.getPSF, it will use the correct one for the given
-    SCA.  However, for backwards compatibility, if anyone needs a generic image
-    of the pupil plane, this file is for SCA 2, near the center of the WFC field.
+    The appropriate pupil plane image to use for the Roman PSF varies across the focal
+    plane, since the view of the struts and the pupil obscuration is different from different
+    locations in the field of view. The project supplies a 5x5 grid of pupil plane images
+    for each band and SCA. When using `galsim.roman.getPSF`, we use the plane for the
+    appropriate band and SCA, picking the image for the nearest grid point to the requested
+    SCA position.
+
+    However, we have historically provided a representative pupil plane file that people
+    can use if they just want a single generic pupil plane for some purpose. This file
+    is the pupil plane for the J129 filter at the center of SCA 2, near the center of the
+    WFC field.
 
 pupil_plane_scale
-    The pixel scale in meters per pixel for the image in pupil_plane_file.
+    The pixel scale in meters per pixel for the image in pupil_plane_file. This value is also
+    available as PIXELSCL in the FITS header of the pupil plane file.
 
 stray_light_fraction
     The fraction of the sky background that is allowed to contribute as stray
@@ -115,8 +173,8 @@ stray_light_fraction
     could be used to get a total background including stray light.
 
 ipc_kernel
-    The 3x3 kernel to be used in simulations of interpixel capacitance (IPC), using
-    `galsim.roman.applyIPC`.
+    The 3x3 focal-plane mean kernel for interpixel capacitance (IPC). To apply a
+    detector-specific kernel, supply ``SCA`` to `galsim.roman.applyIPC`.
 
 persistence_coefficients
     The retention fraction of the previous eight exposures in a simple,
@@ -143,6 +201,12 @@ jitter_rms
 charge_diffusion
     The per-axis sigma to use for a Gaussian representing charge diffusion for
     Roman.  Units: pixels.
+
+max_sun_angle
+    The maximum allowed angle from the telescope solar panels to the sun in degrees.
+    The telescope noramlly tries to aim near 90 degrees from the sun, so the solar panels
+    on the side of the telescope aim towards the sun. We use this to check if an observation
+    is allowed for a given date.
 
 For example, to get the gain value, use galsim.roman.gain.  Most numbers related to the nature of
 the detectors are subject to change as further lab tests are done.

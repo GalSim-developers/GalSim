@@ -28,84 +28,138 @@ import os
 import coord
 import datetime
 
-from . import n_sca, n_pix, max_sun_angle
+from . import n_sca, n_pix
 from .. import meta_data
-from .. import GSFitsWCS, FitsHeader
+from .. import GSFitsWCS
 from .. import PositionD
-from .. import BoundsI
+from .. import BoundsD
 from .. import GalSimRangeError, GalSimError
+from ..errors import GalSimIncompatibleValuesError
+from .._pyfits import pyfits
+from ..utilities import LRU_Cache
 
 
-# Basic Roman reference info, with lengths in mm.
-pixel_size_mm = 0.01
-focal_length = 18714
-pix_scale = (pixel_size_mm/focal_length)*coord.radians
-n_sip = 5 # Number of SIP coefficients used, where arrays are n_sip x n_sip in dimension
+@LRU_Cache
+def _read_telescope_wcs(share_dir):
+    filename = os.path.join(share_dir, 'roman', 'Roman_wcs.fits')
+    if not os.path.isfile(filename):
+        raise OSError('Roman WCS data are missing from %s. Run galsim_download_roman '
+                      'to install them.' % filename)
+    with pyfits.open(filename) as hdus:
+        primary = hdus[0].header
+        wfi_center = coord.CelestialCoord(primary['WFI_CENTER_V2']*coord.arcsec,
+                                             primary['WFI_CENTER_V3']*coord.arcsec)
+        sca_wcs = {sca: GSFitsWCS(header=hdus[f'WFI{sca:02d}'].header)
+                   for sca in range(1, n_sca+1)}
+    return wfi_center, sca_wcs
 
-# Version-related information, for reference back to material provided by Jeff Kruk.
-tel_name = "Roman"
-instr_name = "WFC"
-optics_design_ver = "20210204"
-prog_version = "d2"
 
-# Information about center points of the SCAs in the WFI focal plane coordinate system (f1, f2)
-# coordinates.  These are rotated by an angle theta_fpa with respect to the payload axes, as
-# projected onto the sky.  The origin is centered on the telescope boresight, but can be related to
-# the center of the FPA by subtracting fpa_xc_mm and fpa_yc_mm.
-#
-# Since the SCAs are 1-indexed, these arrays have a non-used entry with index 0.  i.e., the maximum
-# SCA is 18, and its value is in sca_xc_mm[18].  Units are mm.
-infile = os.path.join(meta_data.share_dir, 'roman', 'sca_positions_20210204.txt')
-sca_data = np.loadtxt(infile).transpose()
-sca_xc_mm = sca_data[3,:]
-sca_yc_mm = sca_data[4,:]
-sca_xc_mm = np.insert(sca_xc_mm, 0, 0)
-sca_yc_mm = np.insert(sca_yc_mm, 0, 0)
-sca_crval_u_deg = sca_data[5,:]
-sca_crval_v_deg = sca_data[6,:]
-sca_crval_u_deg = np.insert(sca_crval_u_deg, 0, 0)
-sca_crval_v_deg = np.insert(sca_crval_v_deg, 0, 0)
-# Nominal center of FPA from the payload axis in this coordinate system, in mm and as an angle
-# (neglecting distortions - to be included later).
-fpa_xc_mm = 0.0
-fpa_yc_mm = 160.484
-xc_fpa = np.arctan(fpa_xc_mm/focal_length)*coord.radians
-yc_fpa = np.arctan(fpa_yc_mm/focal_length)*coord.radians
+# The V frame is one of the (several) standard coordinate systems used for the Roman telescope.
+# As described here:
+# https://roman-docs.stsci.edu/data-handbook/wfi-data-levels-and-products/coordinate-systems
+# The +V1 axis is aligned with the boresight of the telescope.
+# The +V3 is normal to center of the Solar Array Sun Shield
+# The +V2 axis completes the right-handed system.
+# In telescope longitude and latitude, +V1 is at (0°, 0°) and +V3 is the north pole (0°, 90°).
+# We do a number of calculations with these axes to perform rotations and projections.
+_v1_axis = coord.CelestialCoord(0*coord.degrees, 0*coord.degrees)
+_v3_axis = coord.CelestialCoord(0*coord.degrees, 90*coord.degrees)
 
-# The next array contains rotation offsets of individual SCA Y axis relative to FPA f2 axis. Same
-# sign convention as theta_fpa. These represent mechanical installation deviations from perfect
-# alignment and are ideally zero. These will be measured during focal plane integration and
-# testing.
-sca_rot = np.zeros_like(sca_xc_mm)
 
-# Rotation of WFI local axes relative to payload axes: this is expressed as a CCW rotation
-# relative to observatory +Z direction.
-theta_fpa = 120.0*coord.degrees
+def _telescope_to_sky(direction, telescope_reference, sky_reference, PA):
+    # Convert a direction in the telescope V frame to a sky direction.
+    # The input direction is a CelestialCoord in terms of (long, lat) in the V frame,
+    # and the returned value will be a CelestialCoord in (ra, dec).
 
-# File with SIP coefficients.
-sip_filename = os.path.join(meta_data.share_dir, 'roman', 'sip_20210204.txt')
+    # The two references correspond to some other direction expressed in the telescope
+    # and sky frames respectively (both CelestialCoord instances). For example, if
+    # telescope_reference is _v1_axis (i.e. the V1 axis direction), then sky_reference
+    # should be the (ra, dec) on the sky of the boresight for this observation.
+    # At the reference direction, PA is the position angle of the telescope frame's north
+    # relative to celestial north.
 
-def getWCS(world_pos, PA=None, date=None, SCAs=None, PA_is_FPA=False):
+    # To implement this, we project onto a tangent plane centered on the telescope reference,
+    # rotate the coordinates by PA, and then deproject at the sky reference.
+    # Stereographic projection (as opposed to TAN, aka gnomonic) allows the direction to be
+    # >= 90 degrees from the reference, which we use for +V3 relative to +V1.
+    u, v = telescope_reference.project(direction, projection='stereographic')
+    sin_pa, cos_pa = PA.sincos()
+    # CelestialCoord's u axis points west, so a positive PA rotates north toward -u.
+    rotated_u = cos_pa*u-sin_pa*v
+    rotated_v = sin_pa*u+cos_pa*v
+    return sky_reference.deproject(rotated_u, rotated_v, projection='stereographic').normal()
+
+
+def _position_angle(sky_center, sky_pos):
+    # Return the position angle of sky_pos relative to celestial north around the
+    # given sky_center.
+
+    # Most of the time, this is given by angleBetween, but when sky_center is either pole,
+    # this doesn't work. At the poles, we use the limiting result you would get from approaching
+    # dec = +-90 along the meridian with the given RA.
+    # At the south pole, the angle is just the difference in the RA values.
+    # At the north pole there is an extra 180 degrees.
+    if sky_center.dec == -90*coord.degrees:
+        return (sky_pos.ra - sky_center.ra).wrap()
+    elif sky_center.dec == 90*coord.degrees:
+        return (sky_center.ra - sky_pos.ra + 180*coord.degrees).wrap()
+    else:
+        north = coord.CelestialCoord(0*coord.degrees, 90*coord.degrees)
+        return sky_center.angleBetween(north, sky_pos)
+
+
+def _infer_boresight(world_pos, wfi_center, telescope_PA):
+    # Find the boresight direction that projects the given wfi_center to world_pos
+    # with the given rotation.
+    # A good approximation can be obtained by swapping the roles of the boresight and
+    # the wfi center. We can project the V1 axis using world_pos as the center.
+    # This would be correct in a flat-sky approximation, but they are not equivalent
+    # in spherical geometry.
+    boresight = _telescope_to_sky(_v1_axis, wfi_center, world_pos, telescope_PA)
+
+    # To refine this estimate, we iterate by checking what the error is using this
+    # trial value and update the boresight based on that.
+    # We stop when we are within about 1 arcsec of the right position.
+    prev = None
+    for _ in range(10):  # Typically takes at most 3 iterations.
+        target = _telescope_to_sky(wfi_center, _v1_axis, boresight, telescope_PA)
+        error = target.distanceTo(world_pos)
+
+        # Adjust the trial boresight by the error displacement.
+        dra = world_pos.ra - target.ra
+        ddec = world_pos.dec - target.dec
+        boresight = coord.CelestialCoord(
+            boresight.ra + dra,
+            np.clip((boresight.dec + ddec).deg, -90, 90) * coord.degrees)
+
+        # Stop when error is smaller than about 1/3 arcsec.
+        # The final error will be less than this, since we apply the final adjustment
+        # after measuring the error.
+        if error.deg < 1.e-4:
+            break
+
+    return boresight
+
+
+def getWCS(world_pos=None, *, date=None, SCAs=None, boresight=None, telescope_PA=None):
     """
     This routine returns a dict containing a WCS for each of the Roman SCAs (Sensor Chip Array, the
     equivalent of a chip in an optical CCD).  The Roman SCAs are labeled 1-18, so these numbers are
     used as the keys in the dict.  Alternatively the user can request a subset of the SCAs using the
-    ``SCAs`` option.  The basic instrument parameters used to create the WCS correspond to those in
-    Cycle 6, which includes some significant updates from Cycle 5, including a 90 degree rotation of
-    the focal plane axes relative to the payload axes, and two rows of SCAs are swapped.
+    ``SCAs`` option.
 
     The image coordinates expected for the WCS are what are called science coordinates for
     Roman. These are the usual (1-based) x,y on the science images, not the FPA coordinates
     used natively by the project in the original reference data for the WCS.
 
-    The user must specify a position for observation, at which the center of the focal plane array
-    will point.  This must be supplied as a CelestialCoord ``world_pos``.  In general, only certain
-    positions are observable on certain dates, and for a given position there is an optimal position
-    angle for the observatory (with the solar panels pointed as directly towards the sun as
-    possible).  Users who are knowledgable about these details may choose to supply a position angle
-    as ``PA``, either for the observatory or for the focal plane (using ``PA_is_FPA`` to indicate
-    this).  But otherwise, the routine will simply choose the optimal position angle for a given
-    date.
+    You may provide either the sky position of the center of the focal plane (``world_pos``)
+    or the telescope's pointing direction (``boresight``). When the boresight is supplied,
+    you also need to specify the roll angle (``telescope_PA``). With ``world_pos``,
+    the boresight is inferred and the roll defaults to the optimal orientation for the date.
+    Near a celestial pole, the inferred pointing may leave the focal-plane center offset
+    from ``world_pos``, especially if the chosen roll makes that position unreachable.
+    The returned WCS objects carry the ``boresight`` and ``telescope_PA`` used to build them,
+    for use by `getPSF`.
 
     To fully understand all possible inputs and outputs to this routine, users may wish to consult
     the diagram on the GalSim wiki,
@@ -113,151 +167,105 @@ def getWCS(world_pos, PA=None, date=None, SCAs=None, PA_is_FPA=False):
 
     Parameters:
         world_pos:      A `galsim.CelestialCoord` indicating the position to observe at the center
-                        of the focal plane array (FPA).  Note that if the given position is not
-                        observable on the given date, then the routine will raise an exception.
-        PA:             A `galsim.Angle` representing the position angle of the observatory +Y
-                        axis, unless ``PA_is_FPA=True``, in which case it's the position angle of
-                        the FPA.  For users to do not care about this, then leaving this as None
-                        will result in the routine using the supplied ``date`` and ``world_pos`` to
-                        select the optimal orientation for the observatory.  Note that if a user
-                        supplies a ``PA`` value, the routine does not check whether this orientation
-                        is actually allowed.  [default: None]
-        date:           The date of the observation, as a python datetime object.  If None, then the
-                        vernal equinox in 2025 will be used.  [default: None]
-        PA_is_FPA:      If True, then the position angle that was provided was the PA of the focal
-                        plane array, not the observatory. [default: False]
+                        of the focal plane array, defined by the mean V2 and V3 of the
+                        18 SCA centers. [default: None]
+        date:           The observation date used to check visibility and choose the default roll.
+                        If None, use the vernal equinox in 2025. [default: None]
         SCAs:           A single number or iterable giving the SCAs for which the WCS should be
                         obtained.  If None, then the WCS is calculated for all SCAs.
                         [default: None]
+        boresight:      Telescope boresight as a `CelestialCoord`. [default: None]
+        telescope_PA:   Position angle of the telescope V3 axis at ``boresight``, measured
+                        from celestial north toward east, as a `galsim.Angle`. [default: None]
 
     Returns:
         A dict of WCS objects for each SCA.
     """
-    # First just parse the input quantities.
-    date, SCAs, pa_fpa, pa_obsy = _parse_WCS_inputs(world_pos, PA, date, PA_is_FPA, SCAs)
+    if ((world_pos is None) == (boresight is None) or
+        (boresight is not None and telescope_PA is None)):
+        raise GalSimIncompatibleValuesError(
+            'Supply world_pos or the pair boresight and telescope_PA.',
+            world_pos=world_pos, boresight=boresight, telescope_PA=telescope_PA)
 
-    # Further gory details on coordinate systems, for developers: Observatory coordinate system is
-    # defined such that +X_obs points along the boresight into the sky, +Z_obs points towards the
-    # Sun in the absence of a roll offset (i.e., roll offset = 0 defines the optimal position angle
-    # for the observatory), +Y_obs makes a right-handed system.
-    #
-    # The data in sip_filename give the coordinate transformation from each SCA's image x,y
-    # coordinates to the WFI Local coordinate system.  +Y in this system points away from the
-    # center of the observatory.  And +X is to the right if +Y is up.
-    #
-    # These coordinates are rotated by an angle theta_fpa CCW from observatory +Z.
+    # Check that the inputs are valid and normalize SCAs.
+    pointing = world_pos if boresight is None else boresight
+    date, SCAs = _parse_WCS_inputs(pointing, telescope_PA, date, SCAs)
 
-    # Note, this routine reads in the coeffs.  We don't use them until later, but read them in for
-    # all SCAs at once.
-    a_sip, b_sip = _parse_sip_file(sip_filename)
+    # Read the data from the reference file.
+    wfi_center, sca_wcs = _read_telescope_wcs(meta_data.share_dir)
 
-    # Loop over SCAs:
+    # We need boresight and telescope_PA for the below calculation.
+    # Use defaults or infer them if they weren't provided explicitly.
+    if boresight is None:
+        if telescope_PA is None:
+            telescope_PA = bestPA(world_pos, date)
+        boresight = _infer_boresight(world_pos, wfi_center, telescope_PA)
+
+    # We'll need the position of the +V3 axis in sky coordinates below.
+    # Calculate it now, since it is the same for all SCAs.
+    v3_sky = _telescope_to_sky(_v3_axis, _v1_axis, boresight, telescope_PA)
+
     wcs_dict = {}
-    for i_sca in SCAs:
-        # Set up the header.
-        header = []
-        # Populate some necessary variables in the FITS header that are always the same, regardless of
-        # input and SCA number.
-        _populate_required_fields(header)
+    for sca in SCAs:
+        # The initial wcs is defined in the telescope frame, where the boresight is (0,0).
+        telescope_wcs = sca_wcs[sca]
 
-        # And populate some things that just depend on the overall locations or other input, not on
-        # the SCA.
-        header.extend([
-            ('RA_TARG', world_pos.ra / coord.degrees,
-                        "right ascension of the target (deg) (J2000)"),
-            ('DEC_TARG', world_pos.dec / coord.degrees,
-                         "declination of the target (deg) (J2000)"),
-            ('PA_OBSY', pa_obsy / coord.degrees, "position angle of observatory Y axis (deg)"),
-            ('PA_FPA', pa_fpa / coord.degrees, "position angle of FPA Y axis (deg)"),
-            ('SCA_NUM', i_sca, "SCA number (1 - 18)"),
-        ])
+        # We now need to adjust that so the boresight is the actual boresight RA, Dec and
+        # it has the correct roll.
+        # The two things in the wcs definition that relate to this are center and cd.
+        # center is the sky location at the center of the tangent plane projection.
+        # cd is a 2x2 matrix that rotates the local coordinates before projecting.
 
-        # Leave phi_p at 180 (0 if dec_targ==-90), so that tangent plane axes remain oriented along
-        # celestial coordinates. In other words, phi_p is the angle of the +Y axis in the tangent
-        # plane, which is of course pi if we're measuring these phi angles clockwise from the -Y
-        # axis.  Note that this quantity is not used in any calculations at all, but for consistency
-        # with the WCS code that comes from the Roman project office, we calculate this quantity
-        # and put it in the FITS header.
-        if world_pos.dec / coord.degrees > -90.:
-            phi_p = np.pi*coord.radians
-        else:
-            phi_p = 0.*coord.radians
+        # First determine the correct new center.
+        # The information we have is that _v1_axis in the telescope frame maps to boresight,
+        # and the center in the telescope frame is telescope_wcs.center.
+        # We also need to make sure to apply the roll, described by telescope_PA.
+        # See the _telescope_to_sky helper for how this works.
+        sky_center = _telescope_to_sky(telescope_wcs.center, _v1_axis, boresight, telescope_PA)
 
-        # Get position of SCA center given the center of the FPA and the orientation angle of the
-        # focal plane.
-        crval, u, v = _get_sca_center_pos(i_sca, world_pos, pa_fpa)
+        # Now figure out the correct cd matrix.
+        # The cd matrix is (dudx  dudy) at the center of the tangent plane projection
+        #                  (dvdx  dvdy)
+        # where (u,v) are the coordinates in the tangent plane. It applies the overall
+        # pixel scale, a rotation, and the average field distortion. We just need to adjust
+        # the rotation part now based on telescope_PA.
+        #
+        # Naively, we could rotating by telescope_PA by multiplying a rotation matrix to the
+        # current cd matrix, but that's not quite right, since telescope_PA is defined at the
+        # boresight, not sky_center. Because of spherical geometry, the correct rotation to
+        # apply at sky_center (which is what we need for the cd matrix) is a little different.
+        # We need to rotate by the direction to v3 in sky coordinates relative to sky_center.
+        local_roll = _position_angle(sky_center, v3_sky)
 
-        # Compute the position angle of the local pixel Y axis.
-        # This requires projecting local North onto the detector axes.
-        # Start by adding any SCA-unique rotation relative to FPA axes:
-        sca_tp_rot = pa_fpa + sca_rot[i_sca]*coord.degrees
+        # Apply the local_roll as a rotation matrix.
+        sin_roll, cos_roll = local_roll.sincos()
+        cd = np.array([[cos_roll, sin_roll], [-sin_roll, cos_roll]]) @ telescope_wcs.cd
 
-        # Go some reasonable distance from crval in the +y direction.  Say, 1 degree.
-        plus_y = world_pos.deproject(u, v + 1*coord.degrees, projection='gnomonic')
-        # Find the angle between this point, crval and due north.
-        north = coord.CelestialCoord(0.*coord.degrees, 90.*coord.degrees)
-        pa_sca = sca_tp_rot - crval.angleBetween(plus_y, north)
+        # XXX: I think this line is not necessary.
+        sky_center = coord.CelestialCoord(sky_center.ra.wrap(180*coord.degrees), sky_center.dec)
 
-        # Compute CD coefficients: extract the linear terms from the a_sip, b_sip arrays.  These
-        # linear terms are stored in the SIP arrays for convenience.
-        # The table is fitted directly in science-pixel coordinates by make_sip_file.py.
-        a10 = a_sip[i_sca,1,0]
-        a11 = a_sip[i_sca,0,1]
-        b10 = b_sip[i_sca,1,0]
-        b11 = b_sip[i_sca,0,1]
+        # Finally, make the correct wcs changing only cd and center.
+        wcs = GSFitsWCS(_data=(telescope_wcs.wcs_type, telescope_wcs.crpix, cd, sky_center,
+                               telescope_wcs.pv, telescope_wcs.ab, telescope_wcs.abp))
 
-        # Rotate by pa_fpa.
-        cos_pa_sca = np.cos(pa_sca)
-        sin_pa_sca = np.sin(pa_sca)
-
-        header.extend([
-            ('CRVAL1', crval.ra / coord.degrees, "first axis value at reference pixel"),
-            ('CRVAL2', crval.dec / coord.degrees, "second axis value at reference pixel"),
-            ('CD1_1', cos_pa_sca * a10 + sin_pa_sca * b10,
-                      "partial of first axis coordinate w.r.t. x"),
-            ('CD1_2', cos_pa_sca * a11 + sin_pa_sca * b11,
-                      "partial of first axis coordinate w.r.t. y"),
-            ('CD2_1', -sin_pa_sca * a10 + cos_pa_sca * b10,
-                      "partial of second axis coordinate w.r.t. x"),
-            ('CD2_2', -sin_pa_sca * a11 + cos_pa_sca * b11,
-                      "partial of second axis coordinate w.r.t. y"),
-            ('LONPOLE', phi_p / coord.degrees, "Native longitude of celestial pole"),
-        ])
-        for i in range(n_sip):
-            for j in range(n_sip):
-                if i+j >= 2 and i+j < n_sip:
-                    sipstr = "A_%d_%d"%(i,j)
-                    header.append( (sipstr, a_sip[i_sca,i,j]) )
-                    sipstr = "B_%d_%d"%(i,j)
-                    header.append( (sipstr, b_sip[i_sca,i,j]) )
-
-        header = FitsHeader(header)
-        wcs = GSFitsWCS(header=header)
-        # Store the original header as an attribute of the WCS.  This ensures that we have all the
-        # extra keywords for whenever an image with this WCS is written to file.
-        wcs.header = header
-        wcs_dict[i_sca]=wcs
+        # We also attech boresight and telescopy_PA as attributes, which may be used by
+        # getPSF() to rotate the PSF properly.
+        wcs.boresight = boresight
+        wcs.telescope_PA = telescope_PA
+        wcs_dict[sca] = wcs
 
     return wcs_dict
 
-def convertCenter(world_pos, SCA, PA=None, date=None, PA_is_FPA=False, tol=0.5*coord.arcsec):
+
+def convertCenter(world_pos, SCA, telescope_PA=None, date=None, tol=None):
     """
     This is a simple helper routine that takes an input position ``world_pos`` that is meant to
     correspond to the position of the center of an SCA, and tells where the center of the focal
     plane array should be.  The goal is to provide a position that can be used as an input to
     getWCS(), which wants the center of the focal plane array.
 
-    The results of the calculation are deterministic if given a fixed position angle (PA).  If it's
-    not given one, it will try to determine the best one for this location and date, like getWCS()
-    does.
-
-    Because of distortions varying across the focal plane, this routine has to iteratively correct
-    its initial result based on empirical tests.  The ``tol`` kwarg can be used to adjust how
-    careful it will be, but it always does at least one iteration.
-
-    To fully understand all possible inputs and outputs to this routine, users may wish to consult
-    the diagram on the GalSim wiki,
-    https://github.com/GalSim-developers/GalSim/wiki/GalSim-Roman-module-diagrams
+    If ``telescope_PA`` is omitted, it will iterate to find a focal-plane center whose `bestPA`
+    places the SCA at the requested sky position.
 
     Parameters:
         world_pos:  A galsim.CelestialCoord indicating the position to observe at the center of the
@@ -265,49 +273,47 @@ def convertCenter(world_pos, SCA, PA=None, date=None, PA_is_FPA=False, tol=0.5*c
                     the given date, then the routine will raise an exception.
         SCA:        A single number giving the SCA for which the center should be located at
                     ``world_pos``.
-        PA:         galsim.Angle representing the position angle of the observatory +Y axis, unless
-                    ``PA_is_FPA=True``, in which case it's the position angle of the FPA.  For
-                    users to do not care about this, then leaving this as None will result in the
-                    routine using the supplied ``date`` and ``world_pos`` to select the optimal
-                    orientation for the observatory.  Note that if a user supplies a ``PA`` value,
-                    the routine does not check whether this orientation is actually allowed.
-                    [default: None]
+        telescope_PA: Position angle of telescope +V3 at the boresight, east of celestial north,
+                      as a `galsim.Angle`. If None, use the optimal orientation for the date.
+                      [default: None]
         date:       The date of the observation, as a python datetime object.  If None, then the
                     vernal equinox in 2025 will be used.  [default: None]
-        PA_is_FPA:  If True, then the position angle that was provided was the PA of the focal
-                    plane array, not the observatory. [default: False]
-        tol:        Tolerance for errors due to distortions, as a galsim.Angle.
-                    [default: 0.5*galsim.arcsec]
 
     Returns:
-        A CelestialCoord object indicating the center of the focal plane array.
+        A CelestialCoord object indicating the sky position of the center of the focal plane.
     """
+    if tol is not None:
+        from ..deprecated import depr
+        depr('tol', 2.9, None, 'This parameter is no longer used.')
+
     if not isinstance(SCA, int):
         raise TypeError("Must pass in an int corresponding to the SCA")
-    if not isinstance(tol, coord.Angle):
-        raise TypeError("tol must be a galsim.Angle")
-    use_SCA = SCA
-    # Parse inputs appropriately.
-    _, _, pa_fpa, _ = _parse_WCS_inputs(world_pos, PA, date, PA_is_FPA, [SCA])
+    date, _ = _parse_WCS_inputs(world_pos, telescope_PA, date, SCA)
 
-    # Now pretend world_pos was the FPA center and we want to find the location of this SCA:
-    _, u, v = _get_sca_center_pos(use_SCA, world_pos, pa_fpa)
-    # The (u, v) values give an offset, and we can invert this.
-    fpa_cent = world_pos.deproject(-u, -v, projection='gnomonic')
-    # This is only approximately correct, especially for detectors that are far from the center of
-    # the FPA, because of distortions etc.  We can do an iterative correction.
-    # For the default value of 'tol', typically just 1-2 iterations are needed.
-    shift_val = 1000.0 # arcsec
-    while shift_val > tol/coord.arcsec:
-        test_wcs = getWCS(fpa_cent, PA, date, use_SCA, PA_is_FPA)[use_SCA]
-        im_cent_pos = PositionD((n_pix+1)/2, (n_pix+1)/2)
-        test_sca_pos = test_wcs.toWorld(im_cent_pos)
-        delta_ra = np.cos(world_pos.dec)*(world_pos.ra-test_sca_pos.ra)
-        delta_dec = world_pos.dec-test_sca_pos.dec
-        shift_val = np.abs(world_pos.distanceTo(test_sca_pos)/coord.arcsec)
-        fpa_cent = coord.CelestialCoord(fpa_cent.ra + delta_ra, fpa_cent.dec + delta_dec)
+    wfi_center, sca_wcs = _read_telescope_wcs(meta_data.share_dir)
+    im_cent_pos = PositionD((n_pix+1)/2, (n_pix+1)/2)
+    sca_center = sca_wcs[SCA].toWorld(im_cent_pos)
 
-    return fpa_cent
+    # We want the bestPA at the sky position at the center of the focal plane, but we don't
+    # know that yet (that's the point of this function), so iterate a few times to update
+    # the sky position where we call bestPA. It only takes a few iterations to get a good
+    # estimate.
+    # If telescope_PA is given, we don't iterate.
+    sky_center = world_pos
+    for _ in range(5):
+        if telescope_PA is None:
+            pa = bestPA(sky_center, date)
+            if pa is None:
+                raise GalSimError('Roman cannot observe the given position on this date.')
+        else:
+            pa = telescope_PA
+        boresight = _infer_boresight(world_pos, sca_center, pa)
+        old_center = sky_center
+        sky_center = _telescope_to_sky(wfi_center, _v1_axis, boresight, pa)
+        if telescope_PA is not None or sky_center.distanceTo(old_center) < 0.1*coord.arcsec:
+            break
+    return sky_center
+
 
 def findSCA(wcs_dict, world_pos, include_border=False):
     """
@@ -345,10 +351,10 @@ def findSCA(wcs_dict, world_pos, include_border=False):
         raise TypeError("Position on the sky must be given as a galsim.CelestialCoord.")
 
     # Set up the minimum and maximum pixel values, depending on whether or not to include the
-    # border.  We put it immediately into a galsim.BoundsI(), since the routine returns xmin, xmax,
+    # border.  We put it immediately into a galsim.BoundsD(), since the routine returns xmin, xmax,
     # ymin, ymax:
-    xmin, xmax, ymin, ymax = _calculate_minmax_pix(include_border)
-    bounds_list = [ BoundsI(x1,x2,y1,y2) for x1,x2,y1,y2 in zip(xmin,xmax,ymin,ymax) ]
+    xmin, xmax, ymin, ymax = _calculate_minmax_pix(include_border, meta_data.share_dir)
+    bounds_list = [ BoundsD(x1,x2,y1,y2) for x1,x2,y1,y2 in zip(xmin,xmax,ymin,ymax) ]
 
     sca = None
     for i_sca in wcs_dict:
@@ -366,7 +372,8 @@ def findSCA(wcs_dict, world_pos, include_border=False):
 
     return sca
 
-def _calculate_minmax_pix(include_border=False):
+@LRU_Cache
+def _calculate_minmax_pix(include_border, share_dir):
     """
     This is a helper routine to calculate the minimum and maximum pixel values that should be
     considered within an SCA, possibly including the complexities of including 1/2 of the gap
@@ -374,150 +381,66 @@ def _calculate_minmax_pix(include_border=False):
 
     Parameters:
         include_border:     A boolean value that determines whether to include 1/2 of the gap
-                            between SCAs as part of the SCA itself.  [default: False]
+                            between SCAs as part of the SCA itself.
+        share_dir:          The GalSim share directory containing the reference WCS.
 
     Returns:
         a tuple of NumPy arrays for the minimum x pixel value, maximum x pixel value, minimum y
         pixel value, and maximum y pixel value for each SCA.
     """
     # First, set up the default (no border).
-    # The minimum and maximum pixel values are (1, n_pix).
-    min_x_pix = np.ones(n_sca+1).astype(int)
-    max_x_pix = min_x_pix + n_pix - 1
+    # Use the edges of the first and last pixels.
+    min_x_pix = np.full(n_sca+1, 0.5)
+    max_x_pix = np.full(n_sca+1, n_pix+0.5)
     min_y_pix = min_x_pix.copy()
     max_y_pix = max_x_pix.copy()
 
-    # Then, calculate the half-gaps, grouping together SCAs whenever possible.
     if include_border:
-        # Currently, the configuration in the focal plane is such that all the horizontal chip gaps
-        # are the same, but that won't always be the case, so for the sake of generality we only
-        # group together those that are forced to be the same.
-        #
-        # We figure out the borders based on the FPA coordinates, but when we apply the
-        # adjustments to min/max x/y, we use science coordinates where +x is FPA -x.
-        #
-        # Negative side of 1/2/3, same as positive side of 10/11/12
-        border_mm = (sca_xc_mm[10]-sca_xc_mm[1])-n_pix*pixel_size_mm
-        # assert statement help ensure that these pairings continue to work if positions
-        # are updated in the future.
-        assert 0 < border_mm < 5
-        half_border_pix = int(0.5*border_mm / pixel_size_mm)
-        max_x_pix[ [10,11,12] ] += half_border_pix
-        min_x_pix[ [1,2,3] ] -= half_border_pix
+        # We can use the telescope-frame WCS's to measure the actual border around each SCA.
+        # They don't depend on the boresight or telescope_PA.
+        _, sca_wcs = _read_telescope_wcs(share_dir)
+        low, high, mid = 0.5, n_pix+0.5, (n_pix+1)/2
+        # First SCA in each column, in science +x order.
+        columns = (16, 13, 10, 1, 4, 7)
 
-        # Positive side of 1/2/3 and 13/14/15, same as negative side of 4/5/6 and 10/11/12 in science coordinate
-        border_mm = (sca_xc_mm[1]-sca_xc_mm[4])-n_pix*pixel_size_mm
-        assert 0 < border_mm < 5
-        half_border_pix = int(0.5*border_mm / pixel_size_mm)
-        min_x_pix[ [4,5,6,10,11,12] ] -= half_border_pix
-        max_x_pix[ [1,2,3,13,14,15] ] += half_border_pix
+        # Project each facing edge midpoint into its neighbor. In each detector's
+        # own pixel coordinates, set the border halfway to the neighboring edge.
+        for left, right in zip(columns, columns[1:]):
+            for row in range(3):
+                a, b = sca_wcs[left+row], sca_wcs[right+row]
 
-        # Positive side of 4/5/6 and 16/17/18, same as negative side of 7/8/9 and 13/14/15
-        border_mm = (sca_xc_mm[4]-sca_xc_mm[7])-n_pix*pixel_size_mm
-        assert 0 < border_mm < 5
-        half_border_pix = int(0.5*border_mm / pixel_size_mm)
-        min_x_pix[ [7,8,9,13,14,15] ] -= half_border_pix
-        max_x_pix[ [4,5,6,16,17,18] ] += half_border_pix
+                gap_from_left = a.toImage(b.toWorld(PositionD(low, mid))).x - high
+                max_x_pix[left+row] += gap_from_left/2
 
-        # In the vertical direction, the gaps vary, with the gap between one pair of rows being
-        # significantly larger than between the other pair of rows.  The reason for this has to do
-        # with asymmetries in the electronics that stick out from the top and bottom of the SCAs,
-        # and choices in which way to arrange each SCA to maximize the usable space in the focal
-        # plane.
+                gap_from_right = low - b.toImage(a.toWorld(PositionD(high, mid))).x
+                min_x_pix[right+row] -= gap_from_right/2
 
-        # Top of 2/5/8/11/14/17, same as bottom of 1/4/7/10/13/16.
-        # Also use this for top of top row: 1/4/7/10/13/16.
-        border_mm = (sca_yc_mm[1]-sca_yc_mm[2])-n_pix*pixel_size_mm
-        # One of the two vertical borders is larger.  Just test them both at <10.
-        # (In the 20210204 setup, this one is the wider border.)
-        assert border_mm < 10
-        half_border_pix = int(0.5*border_mm / pixel_size_mm)
-        list_1 = np.arange(1,18,3)
-        list_2 = list_1 + 1
-        list_3 = list_1 + 2
-        min_y_pix[list_1] -= half_border_pix
-        max_y_pix[list_2] += half_border_pix
-        max_y_pix[list_1] += half_border_pix
+                # For the outside columns, extend the border symmetrically with the nearest
+                # interior gap.
+                if left == columns[0]:
+                    min_x_pix[left+row] -= gap_from_left/2
+                if right == columns[-1]:
+                    max_x_pix[right+row] += gap_from_right/2
 
-        # Top of 3/6/9/12/15/18, same as bottom of 2/5/8/11/14/17.
-        # Also use this for bottom of bottom row: 3/6/9/12/15/18.
-        border_mm = (sca_yc_mm[2]-sca_yc_mm[3])-n_pix*pixel_size_mm
-        assert border_mm < 10
-        half_border_pix = int(0.5*border_mm / pixel_size_mm)
-        min_y_pix[list_2] -= half_border_pix
-        min_y_pix[list_3] -= half_border_pix
-        max_y_pix[list_3] += half_border_pix
+        for top in columns:
+            a, b, c = sca_wcs[top], sca_wcs[top+1], sca_wcs[top+2]
+            gap_from_above = low - a.toImage(b.toWorld(PositionD(mid, high))).y
+            min_y_pix[top] -= gap_from_above/2
+            # Extend the border at the top by the same gap.
+            max_y_pix[top] += gap_from_above/2
+
+            gap_from_below = b.toImage(a.toWorld(PositionD(mid, low))).y - high
+            max_y_pix[top+1] += gap_from_below/2
+            gap_from_above = low - b.toImage(c.toWorld(PositionD(mid, high))).y
+            min_y_pix[top+1] -= gap_from_above/2
+
+            gap_from_below = c.toImage(b.toWorld(PositionD(mid, low))).y - high
+            max_y_pix[top+2] += gap_from_below/2
+            # Extend the border at the bottom by the same gap.
+            min_y_pix[top+2] -= gap_from_below/2
 
     return min_x_pix, max_x_pix, min_y_pix, max_y_pix
 
-def _populate_required_fields(header):
-    """
-    Utility routine to do populate some of the basic fields for the WCS headers for Roman that
-    don't require any interesting calculation.
-    """
-    header.extend([
-        ('EQUINOX', 2000.0, "equinox of celestial coordinate system"),
-        ('WCSAXES', 2, "number of World Coordinate System axes"),
-        ('A_ORDER', 4),
-        ('B_ORDER', 4),
-        ('WCSNAME', 'wfiwcs_'+optics_design_ver+'_'+prog_version),
-        ('CRPIX1', (n_pix+1)/2, "x-coordinate of reference pixel"),
-        ('CRPIX2', (n_pix+1)/2, "y-coordinate of reference pixel"),
-        ('CTYPE1', "RA---TAN-SIP", "coordinate type for the first axis"),
-        ('CTYPE2', "DEC--TAN-SIP", "coordinate type for the second axis"),
-        ('SIMPLE', 'True'),
-        ('BITPIX', 16),
-        ('NAXIS', 0),
-        ('EXTEND', 'True'),
-        ('BZERO', 0),
-        ('BSCALE', 1),
-        ('TELESCOP', tel_name, "telescope used to acquire data"),
-        ('INSTRUME', instr_name, "identifier for instrument used to acquire data"),
-    ])
-
-def _parse_sip_file(file):
-    """
-    Utility routine to parse the file with the SIP coefficients and hand back some arrays to be used
-    for later calculations.
-    """
-    if not os.path.exists(file):
-        raise OSError("Cannot find file that should have Roman SIP coefficients: %s"%file)
-
-    # Parse the file, generated by make_sip_file.py in devel/roman directory.
-    data = np.loadtxt(file, usecols=[0, 3, 4, 5, 6, 7]).transpose()
-
-    a_sip = np.zeros((n_sca+1, n_sip, n_sip))
-    b_sip = np.zeros((n_sca+1, n_sip, n_sip))
-    for i_sca in range(1, n_sca+1):
-        i_sca_m1 = i_sca - 1
-        # Take the data for this SCA
-        use_data = data[:, data[0,:]==i_sca_m1]
-        # Split it into a and b-type coefficients
-        a_data = use_data[:, 0:n_sip]
-        b_data = use_data[:, n_sip:]
-        # Assign the data to our master array of coefficients
-        a_sip[i_sca,:,:] = a_data[1:,:].transpose()
-        b_sip[i_sca,:,:] = b_data[1:,:].transpose()
-
-    return a_sip, b_sip
-
-def _get_sca_center_pos(i_sca, world_pos, pa_fpa):
-    """
-    This helper routine calculates the center position for a given SCA ``sca`` given the position of
-    the center of the focal plane array ``world_pos`` and an orientation angle for the observation.
-    It is used by getWCS() and other routines.
-    """
-    # Go from the tangent plane position of the SCA center, to the actual celestial coordinate,
-    # using `world_pos` as the center point of the tangent plane projection.  This celestial
-    # coordinate for the SCA center is `crval`, which goes into the WCS as CRVAL1, CRVAL2.
-    cos_pa = np.cos(pa_fpa)
-    sin_pa = np.sin(pa_fpa)
-    u = sca_crval_u_deg[i_sca] * cos_pa - sca_crval_v_deg[i_sca] * sin_pa
-    v = sca_crval_u_deg[i_sca] * sin_pa + sca_crval_v_deg[i_sca] * cos_pa
-    u = u * coord.degrees
-    v = v * coord.degrees
-    crval = world_pos.deproject(u, v, projection='gnomonic')
-    return crval, u, v
 
 def _parse_SCAs(SCAs):
     # This is a helper routine to parse the input SCAs (single number or iterable) and put it into a
@@ -540,14 +463,14 @@ def _parse_SCAs(SCAs):
         SCAs = all_SCAs
     return SCAs
 
-def _parse_WCS_inputs(world_pos, PA, date, PA_is_FPA, SCAs):
+def _parse_WCS_inputs(pointing, telescope_PA, date, SCAs):
     """
     This routine parses the various input options to getWCS() and returns what the routine needs to
     do its job.  The reason to pull this out is so other helper routines can use it.
     """
 
     # Parse input position
-    if not isinstance(world_pos, coord.CelestialCoord):
+    if not isinstance(pointing, coord.CelestialCoord):
         raise TypeError("Position on the sky must be given as a galsim.CelestialCoord!")
 
     # Get the date. (Vernal equinox in 2025, taken from
@@ -556,30 +479,16 @@ def _parse_WCS_inputs(world_pos, PA, date, PA_is_FPA, SCAs):
         date = datetime.datetime(2025,3,20,9,2,0)
 
     # Are we allowed to look here?
-    if not allowedPos(world_pos, date):
+    if not allowedPos(pointing, date):
         raise GalSimError("Error, Roman cannot look at this position on this date!")
 
-    # If position angle was not given, then get the optimal one:
-    if PA is None:
-        PA_is_FPA = False
-        PA = bestPA(world_pos, date)
-    else:
-        # Just enforce type
-        if not isinstance(PA, coord.Angle):
-            raise TypeError("Position angle must be a galsim.Angle!")
+    if telescope_PA is not None and not isinstance(telescope_PA, coord.Angle):
+        raise TypeError("Position angle must be a galsim.Angle!")
 
     # Check which SCAs are to be done using a helper routine in the galsim.roman module.
     SCAs = _parse_SCAs(SCAs)
 
-    # Compute position angle of FPA f2 axis, where positive corresponds to the angle east of North.
-    if PA_is_FPA:
-        pa_fpa = PA
-        pa_obsy = PA - theta_fpa
-    else:
-        pa_obsy = PA
-        pa_fpa = PA + theta_fpa
-
-    return date, SCAs, pa_fpa, pa_obsy
+    return date, SCAs
 
 def allowedPos(world_pos, date):
     """
@@ -603,17 +512,13 @@ def allowedPos(world_pos, date):
     Returns:
         True or False, indicating whether it is permitted to look at this position on this date.
     """
+    from . import max_sun_angle
+
     # Find the Sun's location on the sky on this date.
     lam = coord.util.sun_position_ecliptic(date)
     sun = coord.CelestialCoord.from_ecliptic(lam, 0*coord.radians, date.year)
 
-    # Find the angle between that and the supplied position
-    angle_deg = abs(world_pos.distanceTo(sun)/coord.degrees)
-
-    # Check if it's within tolerance.
-    min_ang = 90. - max_sun_angle
-    max_ang = 90. + max_sun_angle
-    return min_ang <= angle_deg <= max_ang
+    return abs(world_pos.distanceTo(sun) - 90*coord.degrees) <= max_sun_angle
 
 def bestPA(world_pos, date):
     """
@@ -626,32 +531,19 @@ def bestPA(world_pos, date):
     ``date``, then this routine will return None.
 
     Parameters:
-        world_pos:      A galsim.CelestialCoord indicating the position at which the observer
-                        wishes to look.
+        world_pos:      A galsim.CelestialCoord indicating the sky position of the focal-plane
+                        center as defined in `getWCS`.
         date:           A python datetime object indicating the desired date of observation.
 
     Returns:
-        the best position angle for the observatory, as a galsim.Angle, or None if the position
-        is not observable.
+        The best ``telescope_PA`` for `getWCS` or None if the position is not observable.
     """
     # First check for observability.
     if not allowedPos(world_pos, date):
         return None
 
-    # Find the location of the sun on this date.  +X_observatory points out into the sky, towards
-    # world_pos, while +Z is in the plane of the sky pointing towards the sun as much as possible.
+    # +V3 is normal to the Solar Array Sun Shield, so the optimal roll points it
+    # toward the projection of the Sun onto the plane perpendicular to the line of sight.
     lam = coord.util.sun_position_ecliptic(date)
     sun = coord.CelestialCoord.from_ecliptic(lam, 0*coord.radians, date.year)
-    # Now we do a projection onto the sky centered at world_pos to find the (u, v) for the Sun.
-    sun_tp_x, sun_tp_y = world_pos.project(sun, 'gnomonic')
-
-    # We want to rotate around by 90 degrees to find the +Y obs direction.  Specifically, we want
-    # (+X, +Y, +Z)_obs to form a right-handed coordinate system.
-    y_obs_tp_x, y_obs_tp_y = -sun_tp_y, sun_tp_x
-    y_obs = world_pos.deproject(y_obs_tp_x, y_obs_tp_y, 'gnomonic')
-
-    # Finally the observatory position angle is defined by the angle between +Y_observatory and the
-    # celestial north pole.  It is defined as position angle east of north.
-    north = coord.CelestialCoord(y_obs.ra, 90.*coord.degrees)
-    obs_pa = world_pos.angleBetween(y_obs, north)
-    return obs_pa
+    return _position_angle(world_pos, sun)

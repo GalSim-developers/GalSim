@@ -19,10 +19,9 @@
 import numpy as np
 import os
 
-from . import pixel_scale_mm
-from . import n_pix, n_sca, longwave_bands, shortwave_bands
-from . import diameter, obscuration
+from . import n_pix, n_pix_tot, n_sca
 from .roman_bandpass import getBandpass
+from . import normalize_filter, stpsf_filter_name
 
 from ..utilities import LRU_Cache
 from ..position import PositionD
@@ -33,8 +32,8 @@ from ..celestial import CelestialCoord
 from ..gsparams import GSParams
 from ..phase_psf import Aperture
 from .. import OpticalPSF, ChromaticOpticalPSF
-from .. import fits
-from .. import meta_data
+from .. import meta_data, fits
+from ..image import Image
 
 
 """
@@ -44,18 +43,6 @@ Part of the Roman Space Telescope module.  This file includes routines needed to
 PSF for Roman.
 """
 
-# Define a default set of bandpasses for which this routine works.
-default_bandpass_list = ['J129', 'F184', 'W149', 'Y106', 'Z087', 'H158']
-# Prefix for files containing information about Zernikes for each SCA for Cycle 9.
-zemax_filepref = "Roman_Cycle-9_WFI_zim_zernikes_082623"
-zemax_filesuff = '.txt'
-zemax_wavelength = 1293. #nm
-
-# These need 'SCA*' prepended to the start to get the file name, and they live in
-# the share/roman directory.
-pupil_plane_file_longwave = 'RST_WIM_Filter_F184_SCA_'
-pupil_plane_file_shortwave = 'RST_WIM_Filter_skinny_SCA_'
-pupil_plane_filesuff = '.fits.gz'
 def getPSF(SCA, bandpass,
            SCA_pos=None, pupil_bin=4, wcs=None,
            n_waves=None, extra_aberrations=None,
@@ -67,26 +54,36 @@ def getPSF(SCA, bandpass,
     The user must provide the SCA and bandpass; the latter is used when setting up the pupil
     plane configuration and when interpolating chromatic information, if requested.
 
-    This routine carries out quadratic interpolation of the aberrations within a given SCA, based
-    on the Roman Cycle 9 specification of the aberrations as a function of focal plane
-    position, more specifically from the WebbPSF data files from webbpsf-data-1.2.1.tar.gz
-    downloaded from https://webbpsf.readthedocs.io/en/latest/installation.html#data-install.
-    The abberation file is webbpsf-data/WFI/wim_zernikes_cycle9.csv.
+    For the imaging bands, we fit a lightly smoothed thin-plate spline to the project's
+    25 samples (5x5 grid) on each SCA, using all coefficients through Z210. The fits are
+    computed when installing the data with ``galsim_download_roman`` and evaluated here.
+    The grism and prism only include 5 sample points and coefficients through Z45.
+    For those, we fit a quadratic, leaving out the x^2-y^2 term, for all coefficients.
+    The coefficients are distributed with STPSF reference data version 2.3.0.
+    Its post-SCIPA imaging model is described at
+    https://stpsf.readthedocs.io/en/stable/STPSF_Roman_PostSCIPA.html.
 
-    The mask images for the Roman pupil plane are available in the same WebbPSF data files.
-    There are separate files for each SCA, since the view of the spider pattern varies somewhat
-    across the field of view of the wide field camera. Users usually don't need
-    to worry about any of this, as GalSim will select the correct pupil image automatically based
-    on the SCA and bandpass provided.
+    The pupil masks use STPSF reference data 2.3.0, installed with ``galsim_download_roman``.
+    Each SCA and filter has 25 masks in a 5x5 grid. We select the nearest one to the requested
+    SCA_pos for the appropriate filter and SCA.
 
-    The full pupil plane images are 4096 x 4096, which use a lot of memory and are somewhat slow
-    to use, so we normally bin them by a factor of 4 (resulting in 1024 x 1024 images). This
+    The full pupil plane images are 2048 x 2048, which use a lot of memory and are somewhat slow
+    to use, so we normally bin them by a factor of 4 (resulting in 512 x 512 images). This
     provides enough detail for most purposes and is much faster to render than using the full pupil
     plane images.  This bin factor is a settable parameter, called ``pupil_bin``.  If you want the
     more accurate, slower calculation using the full images, you can set it to 1. In the other
-    direction, using pupil_bin=8 (resulting in a 512 x 512 image) still provides fairly reasonable
+    direction, using pupil_bin=8 (resulting in a 256 x 256 image) still provides fairly reasonable
     results and is even faster to render.  It is not generally recommended to use higher binning
     than that, as the diffraction spikes will become noticeably degraded.
+
+    At full resolution, the project provides 18 pupil mask images, corresponding to the centers
+    of each SCA, for each filter. When pupil_bin=1, these images are used. They also provide
+    1024 x 1024 images at 25 positions in each SCA, which track the slight changes in the
+    mask as the viewing angle changes. When pupil_bin is 2 or higher, we use the nearest
+    mask to the SCA_pos (and only bin them by half as much as requested, so pupil_bin=2 uses
+    the full resolution of these smaller images). The full resolution masks come from the
+    STPSF 2.2.0 reference data, and the lower resolution masks come from the STPSF 2.3.0
+    reference data. Both sets are downloaded by ``galsim_download_roman``.
 
     .. note::
 
@@ -118,13 +115,13 @@ def getPSF(SCA, bandpass,
             SCA, bandpass, SCA_pos=image_pos, wcs=wcs, boresight=boresight,
             telescope_PA=pa_v3 * galsim.degrees)
 
-    The calculation takes advantage of the fact that the diffraction limit and aberrations have a
-    simple, understood wavelength-dependence.  (The Roman abberation data for Cycle 9 does in fact
-    provide aberrations as a function of wavelength, but the deviation from the expected chromatic
-    dependence is sub-percent so we neglect it here.) The stored nominal coefficients are in
-    waves at 1293 nm, in the entrance pupil frame. The resulting chromatic object can be
-    used to draw into any of the Roman bandpasses, though the pupil plane configuration will only
-    be correct for those bands in the same range (i.e., long- or short-wavelength bands).
+    If you are using a WCS that comes from the galsim.roman.getWCS() function, then it
+    has the boresight and telescope_PA values stored as attributes. You can just provide
+    the wcs and it will use the correct values automatically.
+
+    The reference files for the aberrations provide values at a range of wavelengths. We
+    interpolate these values to the requested wavelength. The nominal coefficients are
+    in meters, in the entrance pupil coordinate frame.
 
     For applications that require very high accuracy in the modeling of the PSF, with very limited
     aliasing, you may want to lower the folding_threshold in the gsparams.  Otherwise very bright
@@ -136,13 +133,13 @@ def getPSF(SCA, bandpass,
     By default, no additional aberrations are included above the basic design.  However, users can
     provide an optional keyword ``extra_aberrations`` that will be included on top of those that are
     part of the design.  This should be in the same format as for the ChromaticOpticalPSF class,
-    with units of waves at the fiducial wavelength, 1293 nm. Currently, only aberrations up to order
-    22 (Noll convention) are simulated.
+    with units of waves at the bandpass's effective wavelength. Most bandpasses include aberrations
+    through Z210 in the Noll convention; grism and prism include terms through Z45.
 
     .. note::
+
         The ``extra_aberrations`` coefficients use the same entrance pupil frame as the
-        nominal coefficients. They are added directly before propagation, without
-        coefficient-sign changes. The resulting PSF is rotated by 180 degrees into the exit
+        nominal coefficients. The resulting PSF is rotated by 180 degrees into the exit
         pupil orientation, which matches the detector frame, before any rotation due to the
         WCS or telescope orientation.
 
@@ -160,14 +157,9 @@ def getPSF(SCA, bandpass,
         SCA:                Single value specifying the SCA for which the PSF should be
                             loaded.
         bandpass:           Single string specifying the bandpass to use when defining the
-                            pupil plane configuration and/or interpolation of chromatic PSFs.
-                            You may also pass a string 'long' or 'short' for this argument, in
-                            which case, the correct pupil plane configuration will be used for
-                            long- or short-wavelength bands (F184 is long, all else is short).
-                            In this case, no interpolation can be used, since it is defined
-                            using the extent of the chosen bandpass. If ``wavelength`` is given,
-                            then bandpass may be None, which will use the short-wavelength pupil
-                            plane image.
+                            pupil plane configuration, nominal aberrations, and interpolation
+                            of chromatic PSFs. A named Roman bandpass is required even when
+                            ``wavelength`` is provided.
         SCA_pos:            Single galsim.PositionD indicating the position within the SCA
                             for which the PSF should be created. If None, the exact center of
                             the SCA is chosen. This should be given using the normal x,y
@@ -188,12 +180,11 @@ def getPSF(SCA, bandpass,
                             [default: None]
         extra_aberrations:  Array of extra aberrations to include in the PSF model, on top of
                             those that are part of the Roman design.  These should be
-                            provided in units of waves at the fiducial wavelength of 1293 nm,
-                            as an array of length 23 with entries 4 through 22 corresponding
-                            to defocus through the 22nd Zernike in the Noll convention.
-                            The pupil axes are the original Project axes, shared with the
-                            nominal coefficients, as described above.
-                            [default: None]
+                            provided in units of waves at the effective wavelength of the
+                            given band as an array of up to length 211 for imaging bands,
+                            or length 46 for non-imaging bands. These are Zernike coefficients
+                            up to n=210 or 45 respectively in the Noll convention. Shorter arrays
+                            are permitted. [default: None]
         wavelength:         An option to get an achromatic PSF for a single wavelength, for
                             users who do not care about chromaticity of the PSF.  If None,
                             then the fully chromatic PSF is returned.  Alternatively the user
@@ -261,24 +252,19 @@ def getPSF(SCA, bandpass,
         SCA_pos = PositionD((n_pix+1)/2, (n_pix+1)/2)
 
     # Parse the bandpasses to see which pupil plane image is needed
-    pupil_plane_type = None
-    if bandpass in longwave_bands or bandpass=='long':
-        pupil_plane_type = 'long'
-    elif bandpass in shortwave_bands or bandpass=='short':
-        pupil_plane_type = 'short'
-    elif bandpass is None and n_waves is None:
-        pupil_plane_type = 'short'
-    else:
-        raise GalSimValueError("Bandpass not a valid Roman bandpass or 'short'/'long'.",
-                               bandpass, default_bandpass_list)
-
-    # If bandpass is 'short'/'long', then make sure that interpolation is not called for, since that
-    # requires an actual bandpass.
-    if bandpass in ['short','long'] and n_waves is not None:
-        raise GalSimValueError("Cannot use bandpass='short'/'long' with interpolation.", bandpass)
+    bandpass = normalize_filter(bandpass)
+    if bandpass not in stpsf_filter_name:
+        raise GalSimValueError("A named Roman bandpass is required.", bandpass,
+                               list(stpsf_filter_name))
 
     if not isinstance(wavelength, (Bandpass, float, type(None))):
         raise TypeError("wavelength should either be a Bandpass, float, or None.")
+
+    # If this is a wcs from getWCS(), it has boresight and telescopy_PA as attributes,
+    # which we can use here.
+    if boresight is None and telescope_PA is None:
+        boresight = getattr(wcs, 'boresight', None)
+        telescope_PA = getattr(wcs, 'telescope_PA', None)
 
     # Attitude information must include both boresight and telescope_PA.
     if (boresight is None) != (telescope_PA is None):
@@ -286,10 +272,24 @@ def getPSF(SCA, bandpass,
             "boresight and telescope_PA must be supplied together",
             boresight=boresight, telescope_PA=telescope_PA)
 
+    # The downloader installs the optical-model data together and writes a completion marker.
+    data_dir = os.path.join(meta_data.share_dir, 'roman')
+    if not os.path.isfile(os.path.join(data_dir, 'version.txt')):
+        raise FileNotFoundError(
+            'Roman optical-model data are not installed in %s. Run galsim_download_roman '
+            'to download and install.' % data_dir)
+    with open(os.path.join(data_dir, 'version.txt')) as stream:
+        version = stream.readline().strip()
+    if version != '2.3.0 2.2.0':
+        raise OSError(
+            'Roman optical-model data in %s need updating '
+            '(installed: %s; required: 2.3.0 2.2.0). '
+            'Run galsim_download_roman to update.' % (data_dir, version))
+
     # Now call _get_single_PSF().
     psf = _get_single_PSF(SCA, bandpass, SCA_pos, pupil_bin,
                           n_waves, extra_aberrations, wavelength,
-                          pupil_plane_type, gsparams, interpolant)
+                          gsparams, interpolant)
 
     if boresight is not None:
         # The boresight direction is what Roman defines as the V1 axis.
@@ -331,24 +331,42 @@ def getPSF(SCA, bandpass,
 
     return psf
 
-def __make_aperture(SCA, pupil_plane_type, pupil_bin, wave, gsparams):
-    # Load the pupil plane image.
-    if pupil_plane_type == 'long':
-        pupil_plane_im = os.path.join(meta_data.share_dir, 'roman',
-            pupil_plane_file_longwave + '%d'%SCA + pupil_plane_filesuff)
-    else:
-        pupil_plane_im = os.path.join(meta_data.share_dir, 'roman',
-            pupil_plane_file_shortwave + '%d'%SCA + pupil_plane_filesuff)
-    pupil_plane_im = fits.read(pupil_plane_im, read_header=True)
-    # Native pixel scale in the file is for the exit pupil.  We want the scale of the
-    # entrance pupil.  Fortunately, they provide the conversion as 'HIERARCH PUPIL SCALE FACTOR' in the header.
-    # They also use microns for units, and we want meters, hence the extra 1.e-6.
-    pupil_plane_im.scale *= pupil_plane_im.header['HIERARCH PUPIL SCALE FACTOR'] * 1.e-6
+def __make_aperture(SCA, pupil_band, pupil_number, pupil_bin, wave, gsparams):
+    from . import diameter, obscuration
 
-    pupil_plane_im = pupil_plane_im.bin(pupil_bin,pupil_bin)
-    # Reflect the Cycle 9 mask into the entrance-pupil frame of the aberration tables,
-    # matching STPSF 2.0.0's y inversion before applying these coefficients.
-    pupil_plane_im = pupil_plane_im.flip_ud()
+    directory = os.path.join(meta_data.share_dir, 'roman')
+    if pupil_bin == 1:
+        filename = os.path.join(directory, f'RST_HighresPupil_{pupil_band}_WFI{SCA:02d}.fits.gz')
+        pupil_plane_im = fits.read(filename, read_header=True)
+        pupil_plane_im.scale = pupil_plane_im.header['PIXELSCL']
+    else:
+        filename = os.path.join(directory, f'Roman_pupils_{pupil_band}_SCA{SCA:02d}.npz')
+        with np.load(filename) as data:
+            pupil_plane_im = Image(data[f'pupil_{pupil_number}'], dtype=np.float32,
+                                   scale=data['pupil_plane_scale'].item())
+        if pupil_bin % 2 == 0:
+            # Keep pupil_bin relative to the original 2048-pixel grid.
+            # So on these images that are half the size, the bin factor is half as well.
+            bin_factor = pupil_bin//2
+        else:
+            # Not sure if anyone uses odd pupil_bin, but just in case, we continue to
+            # support it, even on the smaller images. It means we need to subsample the image
+            # into 2x2 sub-pixels first and then bin by the full pupil_bin
+            pupil_plane_im = pupil_plane_im.subsample(2, 2)
+            bin_factor = pupil_bin
+        if bin_factor > 1:
+            # One thing to be careful about is that Aperture requires an even-sized image.
+            # When pupil_bin isn't a power of 2, the result can be an odd size.
+            # So pad the image by a little bit, equally on all sides, to get to a
+            # multiple of 2*bin_factor.
+            # This preserves the pupil center and gives Aperture an even-sized image.
+            size = pupil_plane_im.array.shape[0]
+            remainder = size % (2*bin_factor)  # NB. This is always even.
+            if remainder > 0:
+                padding = (2*bin_factor-remainder)//2
+                pupil_plane_im = Image(np.pad(pupil_plane_im.array, padding),
+                                       scale=pupil_plane_im.scale)
+            pupil_plane_im = pupil_plane_im.bin(bin_factor, bin_factor)
 
     # This aperture is in terms of the entrance pupil orientation, which is also the frame
     # the project uses to define the aberrations. We'll keep everything in this orientation
@@ -365,45 +383,62 @@ _make_aperture = LRU_Cache(__make_aperture)
 
 def _get_single_PSF(SCA, bandpass, SCA_pos, pupil_bin,
                     n_waves, extra_aberrations, wavelength,
-                    pupil_plane_type, gsparams, interpolant):
+                    gsparams, interpolant):
     """Routine for making a single PSF.  This gets called by `getPSF` after it parses all the
        options that were passed in.  Users will not directly interact with this routine.
     """
+    # All modes use wavelength-dependent coefficients from the STPSF tables.
+    interpolants, centers, waves = _read_aberrations(bandpass)
+    use_aberrations = _interp_aberrations(interpolants[SCA-1], centers[SCA-1], SCA_pos)
+
     if wavelength is None:
-        wave = zemax_wavelength
+        wave = waves[len(waves)//2]
     elif isinstance(wavelength, Bandpass):
         wave = wavelength = wavelength.effective_wavelength
     else:
         wave = wavelength
 
     # All parameters relevant to the aperture.  We may be able to use a cached version.
-    aper = _make_aperture(SCA, pupil_plane_type, pupil_bin, wave, gsparams)
-
-    # Start reading in the aberrations for that SCA
-    aberrations, x_pos, y_pos = _read_aberrations(SCA)
-    # Interpolate using the center and four corner values.
-    use_aberrations = _interp_aberrations(aberrations, x_pos, y_pos, SCA_pos)
+    pupil_band = stpsf_filter_name[bandpass]
+    if pupil_band.startswith('Grism'):
+        pupil_band = 'Grism'
+    if pupil_bin == 1:
+        # The high-resolution mask is fixed at the SCA center, so positions share a cache entry.
+        pupil_number = 13
+    else:
+        # Match STPSF's nearest point on its ideal 5x5 science-pixel grid. Convert the
+        # one-based GalSim coordinates to zero-based pixels; grism orders share pupils.
+        # Off-detector queries use the nearest edge pupil.
+        column = int(np.clip(np.rint(4*(n_pix_tot-SCA_pos.x+1)/n_pix_tot), 0, 4))
+        # Round the one-based row as STPSF does; moving +1 outside changes half-to-even ties.
+        row = int(np.clip(np.rint(4*(SCA_pos.y-1)/n_pix_tot+1), 1, 5))
+        pupil_number = column*5+row
+    aper = _make_aperture(SCA, pupil_band, pupil_number, pupil_bin, wave, gsparams)
 
     if extra_aberrations is not None:
-        use_aberrations[:len(extra_aberrations)] += extra_aberrations
+        # extra_aberrations is given in waves at the bandpass's effective wavelength.
+        # Convert this to the optical path difference (OPD) in meters.
+        fiducial_wave = getBandpass(bandpass).effective_wavelength
+        use_aberrations[..., :len(extra_aberrations)] += (
+            np.asarray(extra_aberrations)*fiducial_wave*1.e-9)
+
     # We don't want to use piston, tip, or tilt aberrations.  The former doesn't affect the
     # appearance of the PSF, and the latter cause centroid shifts.  So, we set the first 4
     # numbers (corresponding to a place-holder, piston, tip, and tilt) to zero.
-    use_aberrations[0:4] = 0.
+    use_aberrations[..., :4] = 0.
 
     # Now set up the PSF, including the option to interpolate over waves
     if wavelength is None:
-        PSF = ChromaticOpticalPSF(lam=zemax_wavelength,
-                                  diam=diameter, aberrations=use_aberrations,
-                                  aper=aper, gsparams=gsparams, interpolant=interpolant)
+        PSF = RomanChromaticPSF(waves, use_aberrations, aper, gsparams, interpolant)
         if n_waves is not None:
             # To decide the range of wavelengths to use, check the bandpass.
             bp = getBandpass(bandpass)
             PSF = PSF.interpolate(waves=np.linspace(bp.blue_limit, bp.red_limit, n_waves),
                                   oversample_fac=1.5)
     else:
-        tmp_aberrations = use_aberrations * zemax_wavelength / wavelength
-        PSF = OpticalPSF(lam=wavelength, diam=diameter,
+        use_aberrations = _interp_wavelength(waves, use_aberrations, wavelength)
+        tmp_aberrations = use_aberrations / (wavelength*1.e-9)
+        PSF = OpticalPSF(lam=wavelength, diam=aper.diam,
                          aberrations=tmp_aberrations,
                          aper=aper, gsparams=gsparams, interpolant=interpolant)
 
@@ -414,67 +449,103 @@ def _get_single_PSF(SCA, bandpass, SCA_pos, pupil_bin,
     # Fourier propagation commutes with this rotation, so transform the completed PSF.
     return PSF.transform(-1, 0, 0, -1)
 
-def _read_aberrations(SCA):
+
+@LRU_Cache
+def _read_aberrations(bandpass):
+    """Read and cache all SCAs' fitted interpolants, centers, and wavelengths for the
+    given bandpass.
     """
-    This is a helper routine that reads in aberrations for a particular SCA and wavelength (given as
-    galsim.roman.roman_psfs.zemax_wavelength) from stored files, and returns them along with the
-    field positions. The returned coefficients use the entrance pupil frame.
+    filename = os.path.join(meta_data.share_dir, 'roman',
+                            'Roman_postSCIPA_aberrations_%s.npz' % stpsf_filter_name[bandpass])
+    with np.load(filename) as data:
+        interpolants = data['interpolants']
+        centers = (data['positions']-(n_pix+1)/2)/n_pix
+        waves = data['waves']
+    return interpolants, centers, waves
 
-    Parameters:
-        SCA:        The identifier for the SCA, from 1-18.
 
-    Returns:
-        NumPy arrays containing the aberrations, and x and y field positions.
+def _aberration_basis(x, y, centers):
+    """Evaluate the interpolation basis for a given location.
     """
-    # Construct filename.
-    sca_str = '_%02d'%SCA
-    infile = os.path.join(meta_data.share_dir, 'roman',
-                          zemax_filepref + sca_str + zemax_filesuff)
 
-    # Read in data.
-    dat = np.loadtxt(infile)
-    # Put it in the required format: an array of shape (5 field positions, 23 Zernikes),
-    # with the first entry in each column empty (Zernike polynomials are 1-indexed so we
-    # use entries 1-22).  The units are waves.
-    aberrations = np.zeros((5,23))
-    aberrations[:,1:] = dat[:,5:]
+    # For imaging bands, we use a thin-plate spline basis:
+    #
+    #   f(x,y) = sum_i w_i phi(|(x,y)-(x_i,y_i)|) + b0 + bx*x + by*y
+    #
+    # where phi(r) = r^2 log(r), with phi(0)=0.
+    #
+    # For prism and grism, we use a quadratic, omitting the x^2-y^2 term:
+    #
+    #   f(x,y) = [1 x y xy x^2+y^2] w
+    #
+    # See download_roman._convert_aberrations for more extensive comments.
+    if len(centers) == 5:
+        return np.stack((np.ones_like(x), x, y, x*y, x*x+y*y), axis=-1)
+    else:
+        x, y = np.asarray(x), np.asarray(y)
+        radius = np.hypot(x[..., None]-centers[:, 0], y[..., None]-centers[:, 1])
+        log_radius = np.zeros_like(radius)
+        np.log(radius, out=log_radius, where=radius > 0)
+        affine = np.stack((np.ones_like(x), x, y), axis=-1)
+        return np.concatenate((radius**2*log_radius, affine), axis=-1)
 
-    # The table's local positions uses the FPA axes rather than the image coordinate
-    # (aka science frame). Science pixels have the opposite x direction and the same y direction
-    # as the FPA coordinates on every SCA. Also, the positions in the file are relative to the
-    # center rather than the corner. We use the GalSim standard convention of one-based
-    # coordinates, so the center is at (1+n_pix)/2.
-    x = -dat[:,1]/pixel_scale_mm
-    y = dat[:,2]/pixel_scale_mm
-    x += (n_pix+1)/2
-    y += (n_pix+1)/2
 
-    return aberrations, x, y
-
-def _interp_aberrations(aberrations, x_pos, y_pos, SCA_pos):
-    """Fit five samples quadratically through Z11 and with bilinear least squares above Z11.
-
-    The input data for Z12+ seem to be significantly noisier than Z4-11, so rather than let
-    the fit be fully quadratic through the 5 points (4 corners + center), we instead limit the
-    interpolation to bilinear and use the 5 points to get a least-squares fit.
+def _interp_aberrations(interpolant, centers, SCA_pos):
+    """Evaluate an aberration interpolant at a given position in the SCA.
     """
-    # Shift to the requested position and scale both coordinates by the field extent.
-    # This preserves the polynomial space while keeping the solve well conditioned.
-    scale = max(np.ptp(x_pos), np.ptp(y_pos))
-    x = (x_pos-SCA_pos.x)/scale
-    y = (y_pos-SCA_pos.y)/scale
-    basis = np.array([np.ones(5), x, y, x*y, x*x+y*y])
+    x = (SCA_pos.x-(n_pix+1)/2)/n_pix
+    y = (SCA_pos.y-(n_pix+1)/2)/n_pix
+    basis = _aberration_basis(x, y, centers)
+    return np.tensordot(basis, interpolant, axes=1)
 
-    # For Z4-11, do the full fit.
-    # Each column is the basis at one sample. At the requested position, x=y=0,
-    # so solve for weights whose basis values are [1, 0, 0, 0, 0].
-    weights = np.linalg.solve(basis, [1., 0., 0., 0., 0.])
-    low_coeff = weights @ aberrations[:,:12]
 
-    # For Z12+, do a least squares fit.
-    # Omit the final row of the basis matrix.
-    # The value at x=y=0 is the constant coefficient of the fit, so take the first
-    # row of the returned solution.
-    high_coeff = np.linalg.lstsq(basis[:4].T, aberrations[:,12:], rcond=None)[0][0]
+def _interp_wavelength(waves, aberrations, wave):
+    """Interpolate the aberrations to the given wavelength.
+    """
+    # Outside the range, use the endpoint.
+    # OPD is roughly constant, so this is a reasonable extrapolation and matches what STPSF does.
+    if wave <= waves[0]:
+        return aberrations[0]
+    if wave >= waves[-1]:
+        return aberrations[-1]
+    # Within the range of provided values, interpolate linearly between the nearest two values.
+    index = np.searchsorted(waves, wave)
+    fraction = (wave-waves[index-1])/(waves[index]-waves[index-1])
+    return (1-fraction)*aberrations[index-1]+fraction*aberrations[index]
 
-    return np.concatenate((low_coeff, high_coeff))
+
+class RomanChromaticPSF(ChromaticOpticalPSF):
+    """An optical PSF that lets the OPD vary with wavelength according to the given
+    tabulated values.
+    """
+
+    def __init__(self, waves, aberrations, aper, gsparams, interpolant):
+        self._waves = np.asarray(waves)
+        self._aberrations = np.asarray(aberrations)
+        index = len(self._waves)//2
+        wave = self._waves[index]
+        nominal = self._aberrations[index]/(wave*1.e-9)
+        super().__init__(lam=wave, diam=aper.diam, aberrations=nominal,
+                         aper=aper, gsparams=gsparams, interpolant=interpolant)
+
+    @property
+    def wave_list(self):
+        return self._waves
+
+    def evaluateAtWavelength(self, wave):
+        aberrations = _interp_wavelength(self._waves, self._aberrations, wave)
+        return OpticalPSF(lam=wave, diam=self.diam, aberrations=aberrations/(wave*1.e-9),
+                          aper=self._aper, gsparams=self.gsparams, interpolant=self.interpolant)
+
+    def __eq__(self, other):
+        return (isinstance(other, RomanChromaticPSF) and super().__eq__(other)
+                and np.array_equal(self._waves, other._waves)
+                and np.array_equal(self._aberrations, other._aberrations))
+
+    def __hash__(self):
+        return hash((super().__hash__(), tuple(self._waves), tuple(self._aberrations.ravel())))
+
+    def __repr__(self):
+        return ('galsim.roman.roman_psfs.RomanChromaticPSF(%r, %r, %r, %r, %r)' %
+                (self._waves.tolist(), self._aberrations.tolist(), self._aper,
+                 self.gsparams, self.interpolant))

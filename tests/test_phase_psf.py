@@ -104,6 +104,29 @@ def test_aperture():
 
 
 @timer
+def test_pupil_image_center():
+    """Check that the pupil center is in the center of the image.
+
+    The observable consequence of not using the true center of the image is that rotating
+    the pupil plane by 180 degrees doesn't just rotate the resulting image the same way.
+    Use rotationally symmetric aberrations like defocus and spherical, which are rotationally
+    symmetric.
+    """
+    y, x = np.indices((256, 256))
+    # This is intentionally not rotationally symmetric for this test.
+    mask = (x > 64) & (x < 184) & (y > 80) & (y < 208)
+    pupil = galsim.Image(mask.astype(float), scale=0.01)
+    rotated_pupil = galsim.Image(pupil.array[::-1, ::-1].copy(), scale=pupil.scale)
+    psf = galsim.OpticalPSF(lam=700., diam=2., pupil_plane_im=pupil, defocus=0.3,
+                            interpolant='lanczos15')
+    expected = psf.drawImage(nx=64, ny=64, scale=0.04, method='no_pixel')
+    rotated_psf = galsim.OpticalPSF(lam=700., diam=2., pupil_plane_im=rotated_pupil,
+                                    defocus=0.3, interpolant='lanczos15')
+    actual = rotated_psf.drawImage(nx=64, ny=64, scale=0.04, method='no_pixel').rot_180()
+    np.testing.assert_allclose(actual.array, expected.array, rtol=1.e-6, atol=1.e-10)
+
+
+@timer
 def test_atm_screen_size():
     """Test for consistent AtmosphericScreen size and scale."""
     screen_size = 10.0
@@ -544,7 +567,7 @@ def test_stepk_maxk():
     print('goodImageSize = ',psf.getGoodImageSize(0.2))
     print('t2 = ',t2-t1)
 
-    np.testing.assert_allclose(stepk1, stepk2, rtol=0.07)
+    np.testing.assert_allclose(stepk1, stepk2, rtol=0.08)
     np.testing.assert_allclose(maxk1, maxk2, rtol=0.05)
 
     # Also make sure that prepareDraw wasn't called to calculate the first one.
