@@ -1409,6 +1409,21 @@ def test_stepk_maxk():
     check_pickle(alt_int_im, lambda x: x.drawImage(method='no_pixel'))
     check_pickle(alt_int_im)
 
+    # Images with zero total flux shouldn't try to recalculate stepk or maxk
+    # when using withGSParams that would otherwise trigger recalculations.
+    signed_image = galsim.ImageD(5, 5, scale=scale)
+    signed_image[2, 3] = 1.
+    signed_image[4, 3] = -1.
+    signed_obj = galsim.InterpolatedImage(signed_image, _force_stepk=stepk_val,
+                                          _force_maxk=maxk_val)
+    for gsparams in [signed_obj.gsparams.withParams(folding_threshold=0.01),
+                     signed_obj.gsparams.withParams(maxk_threshold=0.01)]:
+        updated = signed_obj.withGSParams(gsparams)
+        assert updated.gsparams == gsparams
+        assert updated.flux == 0.
+        assert updated.stepk == signed_obj.stepk
+        assert updated.maxk == signed_obj.maxk
+
 
 @timer
 def test_kroundtrip(ref):
