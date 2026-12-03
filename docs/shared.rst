@@ -327,22 +327,29 @@ Roman_throughputs.npz
 
     Roman throughputs for all the Roman bands in a single file.
 
+Roman_wcs.fits
+    Use ``galsim.roman.getWCS(world_pos, SCA=sca)``
+
+    TAN-SIP WCS solutions for each the telescope fram coordinates based on CRDS distortion
+    references. The `getWCS` function applies the appropriate pointing and roll for a
+    particular observation.
+
 Roman_sky_spectra.npz
-    Use ``galsim.roman.getSkyLevel()``
+    Use ``galsim.roman.getSkyLevel(bandpass, world_pos)``
 
     Stores spectra of Zodiacal light plus Galactic emission and cosmic infrared background
     as a function of sky position and date. We integrate this over the bandpass to get the
     sky level.
 
+Roman_ipc_kernels.npz
+    Use ``galsim.roman.applyIPC(image, SCA=sca)``
+
+    Interpixel capacitance kernels for each SCA.
+
 roman_constants.json
     Various galsim.roman.* attributes.
 
     Stores various official constants related to simulating Roman observations.
-
-sip_7_6_8.txt
-    Use ``galsim.roman.getWCS(world_pos)``
-
-    Roman ST WCS information for all SCAs.
 
 Shared COSMOS files
 ===================

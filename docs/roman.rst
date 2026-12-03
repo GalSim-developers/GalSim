@@ -27,11 +27,12 @@ instructing you to call::
 
     galsim_download_roman
 
-This downloads the necessary data from the official STPSF reference-data archive, converts
-a number of things to the format that the GalSim code expects, and saves the final converted
-files in the GalSim share directory (in a subdirectory called ``roman``).
-Running the command again automatically updates an outdated or incomplete installation.
-Use ``--force`` to reinstall the current version if files have become corrupted.
+This downloads the necessary data from a number of locations including the official
+STPSF reference data archive, CRDS, as well as a few other urls. It then converts the
+data into formats that GalSim needs and saves the final converted files in the GalSim
+share directory (in a subdirectory called ``roman``).
+Running the command again checks the installed files and updates them as needed.
+Use ``--force`` to reinstall the current versions if any files are missing or corrupted.
 
 This script has a couple extra dependencies that are not required for normal galsim usage,
 but are required to convert the Roman CRDS distortion maps to GalSim WCS objects.
@@ -44,9 +45,11 @@ have already been downloaded locally, you can use them directly with::
     galsim_download_roman --stpsf-2.3-dir /path/to/stpsf-data-2.3.0 \
                           --stpsf-2.2-dir /path/to/stpsf-data-2.2.0
 
-This will still do the necessary conversions, but it won't download anything.
-If either directory is absent or empty, the command will offer to download the data and save it
-there, which may be easier than downloading and unpacking the tarball manually.
+This will still do the necessary conversions, but it won't download anything for
+the data that comes from these archives. (It will still check CRDS and other urls
+and download those data as needed.) If either directory is missing or empty, the command
+will offer to download the data and save it there, which may be easier than downloading
+and unpacking the tarball manually.
 
 Run::
 
@@ -170,8 +173,8 @@ stray_light_fraction
     could be used to get a total background including stray light.
 
 ipc_kernel
-    The 3x3 kernel to be used in simulations of interpixel capacitance (IPC), using
-    `galsim.roman.applyIPC`.
+    The 3x3 focal-plane mean kernel for interpixel capacitance (IPC). To apply a
+    detector-specific kernel, supply ``SCA`` to `galsim.roman.applyIPC`.
 
 persistence_coefficients
     The retention fraction of the previous eight exposures in a simple,
