@@ -344,17 +344,29 @@ def __make_aperture(SCA, pupil_band, pupil_number, pupil_bin, wave, gsparams):
         with np.load(filename) as data:
             pupil_plane_im = Image(data[f'pupil_{pupil_number}'], dtype=np.float32,
                                    scale=data['pupil_plane_scale'].item())
-        # Keep pupil_bin relative to the original 2048-pixel grid.
         if pupil_bin % 2 == 0:
-            # Even values are simple. Just bin by pupil_bin/2
-            if pupil_bin > 2:
-                pupil_plane_im = pupil_plane_im.bin(pupil_bin//2, pupil_bin//2)
+            # Keep pupil_bin relative to the original 2048-pixel grid.
+            # So on these images that are half the size, the bin factor is half as well.
+            bin_factor = pupil_bin//2
         else:
             # Not sure if anyone uses odd pupil_bin, but just in case, we continue to
-            # support it, even on the smaller images. It means we need to subsample the bins
-            # first and then bin by the full pupil_bin
-            pupil_plane_im = pupil_plane_im.subsample(2,2)
-            pupil_plane_im = pupil_plane_im.bin(pupil_bin, pupil_bin)
+            # support it, even on the smaller images. It means we need to subsample the image
+            # into 2x2 sub-pixels first and then bin by the full pupil_bin
+            pupil_plane_im = pupil_plane_im.subsample(2, 2)
+            bin_factor = pupil_bin
+        if bin_factor > 1:
+            # One thing to be careful about is that Aperture requires an even-sized image.
+            # When pupil_bin isn't a power of 2, the result can be an odd size.
+            # So pad the image by a little bit, equally on all sides, to get to a
+            # multiple of 2*bin_factor.
+            # This preserves the pupil center and gives Aperture an even-sized image.
+            size = pupil_plane_im.array.shape[0]
+            remainder = size % (2*bin_factor)  # NB. This is always even.
+            if remainder > 0:
+                padding = (2*bin_factor-remainder)//2
+                pupil_plane_im = Image(np.pad(pupil_plane_im.array, padding),
+                                       scale=pupil_plane_im.scale)
+            pupil_plane_im = pupil_plane_im.bin(bin_factor, bin_factor)
 
     # This aperture is in terms of the entrance pupil orientation, which is also the frame
     # the project uses to define the aberrations. We'll keep everything in this orientation
