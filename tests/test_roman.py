@@ -165,15 +165,15 @@ def test_roman_backgrounds():
     """
     import datetime
 
-    # The routine should not allow us to look directly at the sun since the background there is high
-    # (to understate the problem).
+    # The cache does not cover this position near the Sun on the requested date.
     bp_dict = galsim.roman.getBandpasses()
     bp = bp_dict['J129'] # one of the standard filters, doesn't really matter which
-    with assert_raises(ValueError):
+    with assert_raises(ValueError) as error:
         galsim.roman.getSkyLevel(
                 # near autumn equinox
                 bp, world_pos=galsim.CelestialCoord(180.*galsim.degrees, 5.*galsim.degrees),
                 date=datetime.date(2025, 9, 15))
+    assert 'No available zodiacal light spectrum' in str(error.exception)
 
     # Without a date, use the sky level for the target 90 degrees ahead of the Sun.
     date = datetime.date(2025, 4, 1)
