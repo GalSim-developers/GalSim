@@ -475,9 +475,21 @@ def convert_wcs(data_info, output_dir, constants, logger):
     """Convert the downloaded detector-to-telescope transforms to TAN-SIP.
     """
     import asdf
+    from asdf.extension import ManifestExtension
+    from asdf_astropy.extensions import TRANSFORM_CONVERTERS
     from .bounds import BoundsI
     from .fitswcs import FittedSIPWCS
     from .roman import n_pix
+
+    # Workaround for an incompatibility in asdf-astropy. They fixed it in version 0.8.0,
+    # but Python 3.10 is still on 0.7.1. It can read the CRDS transforms with its
+    # existing converters, but does not register the transform 1.7 manifest.
+    # So we can add the necessary extensions here.
+    extension_uri = 'asdf://asdf-format.org/transform/extensions/transform-1.7.0'
+    extensions = []
+    if all(ext.extension_uri != extension_uri for ext in asdf.get_config().extensions):
+        manifest_uri = 'asdf://asdf-format.org/transform/manifests/transform-1.7.0'
+        extensions.append(ManifestExtension.from_uri(manifest_uri, converters=TRANSFORM_CONVERTERS))
 
     info = data_info['crds_data']
     logger.info('Converting Roman WCS from CRDS context %s (%s) into a Tan-SIP WCS.',
@@ -497,7 +509,7 @@ def convert_wcs(data_info, output_dir, constants, logger):
         name = f'WFI{sca:02d}'
         logger.debug('Converting Roman distortion for WFI%02d from %s', sca, filename.name)
         with asdf.open(filename, ignore_unrecognized_tag=True,
-                       ignore_missing_extensions=True) as af:
+                       ignore_missing_extensions=True, extensions=extensions) as af:
             transform = af['roman']['coordinate_distortion_transform']
             # CRDS uses 0-based science pixels and spherical V2/V3 in arcseconds.
             v2, v3 = transform(x-1, y-1)
