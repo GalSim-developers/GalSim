@@ -45,6 +45,7 @@ testpaths = [
 zip-safe = false
 
 [tool.setuptools.packages.find]
+include = ["galsim", "galsim.*"]
 
 [tool.setuptools.package-data]
 "galsim" = ["share/**", "include/**"]
