@@ -393,9 +393,11 @@ class InterpolatedImage(GSObject):
         ret._gsparams = GSParams.check(gsparams, self.gsparams, **kwargs)
         ret._x_interpolant = self._x_interpolant.withGSParams(ret._gsparams, **kwargs)
         ret._k_interpolant = self._k_interpolant.withGSParams(ret._gsparams, **kwargs)
-        if ret._gsparams.folding_threshold != self._gsparams.folding_threshold:
+        if (ret._gsparams.folding_threshold != self._gsparams.folding_threshold
+            and self.flux != 0.):
             ret._stepk = ret._getStepK(self._calculate_stepk, 0.)
-        if ret._gsparams.maxk_threshold != self._gsparams.maxk_threshold:
+        if (ret._gsparams.maxk_threshold != self._gsparams.maxk_threshold
+            and self.flux != 0.):
             ret._maxk = ret._getMaxK(self._calculate_maxk, 0.)
         return ret
 
