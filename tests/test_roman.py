@@ -828,10 +828,14 @@ def test_roman_pupils():
     np.testing.assert_allclose(default_image.scale, 2*native_image.scale)
 
     # Odd pupil_bin factors work and give sizes consistent with binning the original size.
-    odd = galsim.roman.getPSF(7, 'Y106', wavelength=wave, pupil_bin=3)
-    odd_image = odd.original._aper._pupil_plane_im
-    assert odd_image.array.shape == (683, 683)
-    np.testing.assert_allclose(odd_image.scale, 1.5*native_image.scale)
+    # We also check 10, which is not odd, but would have produced an odd final image if
+    # we didn't pad it.
+    for pupil_bin, size in [(3, 684), (7, 294), (10, 206)]:
+        psf = galsim.roman.getPSF(7, 'Y106', wavelength=wave, pupil_bin=pupil_bin)
+        pupil_image = psf.original._aper._pupil_plane_im
+        assert pupil_image.array.shape == (size, size)
+        np.testing.assert_allclose(pupil_image.scale, pupil_bin/2*native_image.scale)
+        assert psf.drawImage(nx=16, ny=16, scale=0.11).array.sum() > 0.
 
     # pupil_bin=1 uses the full 2048-pixel mask and reuses the aperture across chip positions.
     for sca, band in [(1, 'Y106'), (2, 'J129'), (3, 'K213'), (7, 'F184'),
