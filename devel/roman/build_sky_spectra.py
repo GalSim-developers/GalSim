@@ -85,17 +85,37 @@ def bkg_cache_pixel(sky_pos):
 
 
 def resample_sky_spectra(offsets, spectra, target_offsets, periodic):
-    """Put the daily samples on a common grid of longitudes relative to the Sun.
+    """Resample the spectra and return the covered range on each side of the Sun.
     """
     if periodic:
-        period = 360
+        resampled = np.column_stack([np.interp(target_offsets, offsets, flux, period=360)
+                                     for flux in spectra.T])
+        return resampled, np.array([[-180., 0.], [0., 180.]])
     else:
-        period = None
         # np.interp requires non-periodic samples to be sorted
         order = np.argsort(offsets)
         offsets, spectra = offsets[order], spectra[order]
-    return np.column_stack([np.interp(target_offsets, offsets, flux, period=period)
-                            for flux in spectra.T])
+
+        # Interpolate the two sides separately. Beyond each sampled range,
+        # np.interp holds the spectrum at the nearest endpoint.
+        resampled = []
+        coverage = []
+        for side, samples in ((target_offsets < 0, offsets < 0),
+                              (target_offsets >= 0, offsets >= 0)):
+            side_offsets = offsets[samples]
+            resampled.append(np.column_stack([
+                np.interp(target_offsets[side], side_offsets, flux)
+                for flux in spectra[samples].T]))
+
+            # Keep track of the allowed range of solar offsets for this location.
+            # The sorted offsets array currently has the valid values, so the min/max
+            # give the allowed range.
+            # We add a margin of about 1 extra day on each side to make sure we don't
+            # error out when the pointing is just barely allowed, but falls outside the
+            # range we have from the calendar values.
+            # The Sun moves about 1 degree per day, so add 1 degree at each end.
+            coverage.append([side_offsets[0]-1., side_offsets[-1]+1.])
+        return np.concatenate(resampled), np.array(coverage)
 
 
 def build_sky_spectra(output_file, logger):
@@ -110,7 +130,6 @@ def build_sky_spectra(output_file, logger):
     # This implies a max_sun_angle of the solar panels to the sun of 36 degrees.
     # (I couldn't find a more authoritative place to get this number, so rather than download
     # anything, I just set it explicitly here.)
-    # Note: we use this number below when building the table of zodiacal spectra.
     max_sun_angle = 36
 
     logger.info('Sampling the STScI Roman sky background cache')
@@ -135,8 +154,8 @@ def build_sky_spectra(output_file, logger):
     # the full original daily table.
     solar_offsets = np.arange(-180., 181., 2.)
 
-    # The cache is indexed by calendar day, with Jan 1 at index zero.
-    start_date = datetime.date(2025, 1, 1)
+    # Interpret cache day 0 as midnight UTC on January 1 of the J2000 reference year.
+    start_date = datetime.datetime(2000, 1, 1)
     sun = [coord.util.sun_position_ecliptic(start_date+datetime.timedelta(days=i))
            for i in range(366)]
     # Map each (longitude, latitude) grid point to its STScI HEALPix cache index.
@@ -161,24 +180,10 @@ def build_sky_spectra(output_file, logger):
     def resample_zodiacal(sky_pos, calendar, flux):
         # Use the actual cache pixel center to convert each valid day to a signed
         # longitude offset from the Sun in [-180, 180) degrees.
-        lon, lat = sky_pos.ecliptic()
+        lon, _ = sky_pos.ecliptic(epoch=2000)
         offsets = np.array([(lon-sun[day]).wrap().deg for day in calendar])
-        flux = flux[:, :n_waves]
-
-        # Roman can observe when the sun is between 54 and 126 degrees from the boresight.
-        # When |latitude| >= 54 degrees the target stays in that range all year, so
-        # the interpolation can wrap around at +/-180 degrees.
-        if abs(lat.deg) >= 90 - max_sun_angle:
-            return resample_sky_spectra(offsets, flux, solar_offsets, periodic=True)
-
-        # At lower latitudes there are longitude values where Roman cannot observe.
-        # Interpolate the two visible ranges separately.
-        spectra = []
-        for side in (solar_offsets < 0, solar_offsets >= 0):
-            samples = (offsets < 0) if side[0] else (offsets >= 0)
-            spectra.append(resample_sky_spectra(offsets[samples], flux[samples],
-                                                solar_offsets[side], periodic=False))
-        return np.concatenate(spectra)
+        periodic = len(calendar) == len(sun)
+        return resample_sky_spectra(offsets, flux[:, :n_waves], solar_offsets, periodic)
 
     def cache_pixel_url(pixel):
         return f'{CACHE_URL}/{pixel//100:04d}/sl_pix_{pixel:06d}.bin'
@@ -232,16 +237,19 @@ def build_sky_spectra(output_file, logger):
     # Sun-relative offset. Each grid point along those three axes stores a spectrum.
     shape = (len(longitudes)+1, len(latitudes), len(solar_offsets), len(wavelengths))
     zodiacal_spectra = np.zeros(shape, dtype=np.float32)
+    # Store [min, max] for the negative and positive solar offset ranges.
+    zodiacal_coverage = np.empty(shape[:2]+(2, 2))
     # zodiacal_pixel_grid indices i,j index longitude and latitude, respectively.
     for i, row in enumerate(zodiacal_pixel_grid):
         for j, pixel_index in enumerate(row):
             # pixel_index is the HEALPix pixel for this long, lat.
             # 1: in the last axis keeps the value 0 for the first wavelength, so we
             # taper to zero at the blue edge.
-            zodiacal_spectra[i, j, :, 1:] = zodiacal_by_pixel[pixel_index]
+            zodiacal_spectra[i, j, :, 1:], zodiacal_coverage[i, j] = zodiacal_by_pixel[pixel_index]
 
     # Duplicate 0 degrees at 360 degrees so the interpolation can cross the seam.
     zodiacal_spectra[-1] = zodiacal_spectra[0]
+    zodiacal_coverage[-1] = zodiacal_coverage[0]
     longitudes = np.append(longitudes, 360.)
 
     # Convert MJy/sr to erg/s/cm^2/Hz/arcsec^2 for the SED.
@@ -262,6 +270,7 @@ def build_sky_spectra(output_file, logger):
     np.savez_compressed(output_file, longitudes=longitudes, latitudes=latitudes,
                         solar_offsets=solar_offsets, wavelengths=wavelengths,
                         zodiacal_spectra=zodiacal_spectra,
+                        zodiacal_coverage=zodiacal_coverage,
                         galactic_longitudes=galactic_longitudes,
                         galactic_latitudes=galactic_latitudes,
                         diffuse_log_spectra=diffuse_log_spectra,
@@ -290,6 +299,7 @@ def test_sky_spectra():
     calendar[visible_days] = np.arange(len(visible_days))
     daily = np.zeros((len(visible_days), 2, 108), dtype='<f8')
     daily[:, 0, :21] = zodiacal
+    daily[calendar[321], 0, :21] *= 2
     sample = header.tobytes() + calendar.tobytes() + daily.tobytes()
     daily[:, 0, :21] *= 3
     bright_sample = header.tobytes() + calendar.tobytes() + daily.tobytes()
@@ -324,6 +334,24 @@ def test_sky_spectra():
                                    rtol=2.e-7, atol=0)
         np.testing.assert_allclose(spectra[0, latitude, offset],
                                    np.concatenate(([0.], 3*zodiacal))*scale, rtol=2.e-7, atol=0)
+
+        # The coverage extends one degree past the first and last samples in each window.
+        start_date = datetime.datetime(2000, 1, 1)
+        boundary_days = [[210, 136], [26, 321]]
+        expected = [[(-coord.util.sun_position_ecliptic(
+            start_date+datetime.timedelta(days=day))).wrap().deg for day in side]
+            for side in boundary_days]
+        expected = np.array(expected) + [-1., 1.]
+        np.testing.assert_allclose(data['zodiacal_coverage'][0, latitude], expected)
+        np.testing.assert_array_equal(data['zodiacal_coverage'][-1],
+                                      data['zodiacal_coverage'][0])
+
+        # Beyond the first November sample, keep that day's spectrum.
+        offset = np.searchsorted(data['solar_offsets'], 126.)
+        np.testing.assert_allclose(spectra[0, latitude, offset],
+                                   np.concatenate(([0.], 6*zodiacal))*scale, rtol=2.e-7, atol=0)
+
+        # The diffuse spectra are stored in log flux units.
         latitude = np.searchsorted(data['galactic_latitudes'], 0.)
         log_spectra = data['diffuse_log_spectra']
         np.testing.assert_allclose(log_spectra[0, 0], np.log(diffuse*scale))
