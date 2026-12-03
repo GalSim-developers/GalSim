@@ -100,15 +100,10 @@ def getPSF(SCA, bandpass,
     not world coordinates as is typical in GalSim.  The pupil plane has a fixed orientation
     with respect to the focal plane, so the PSF rotates with the telescope.
 
-    To orient the PSF on the sky, supply a ``wcs``. The local rotation and (if present) reflection
-    will be applied, but not any distortion component of the WCS. This means that the distortion
-    is correctly applied when drawing the PSF onto an image with the same WCS.
-
-    For real observations, the rotation direction can be improved further by passing
-    ``boresight`` and ``telescope_PA``. The latter in particular sets the field rotation
-    of the Roman v3 axis at the boresight position. These values are available in Roman
-    ASDF data files in ``roman.meta.pointing`` as the values ``ra_v1``, ``dec_v1``, and
-    ``pa_v3``::
+    There are two possible ways to orient the PSF to sky coordinates. The best method is
+    to provide ``boresight`` and ``telescope_PA``, which precisely set the field rotation
+    to apply. These values are available in Roman ASDF data files in ``roman.meta.pointing``
+    as the values ``ra_v1``, ``dec_v1``, and ``pa_v3``::
 
         boresight = galsim.CelestialCoord(ra_v1 * galsim.degrees, dec_v1 * galsim.degrees)
         psf = galsim.roman.getPSF(
@@ -118,6 +113,17 @@ def getPSF(SCA, bandpass,
     If you are using a WCS that comes from the galsim.roman.getWCS() function, then it
     has the boresight and telescope_PA values stored as attributes. You can just provide
     the wcs and it will use the correct values automatically.
+
+    If you don't have a wcs from galsim.roman, and don't know the boresight or telescope_PA,
+    then the alternative way to orient the PSF is to just give the wcs that you are going
+    to use for drawing. It will pull out the rotation and reflection (if present) and apply
+    those.
+
+    The other subtlety with respect to the wcs is that the pupil planes used to make the PSF
+    already include distortion. To avoid applying that distortion a second time when drawing
+    with the wcs, this routine will extract the distortion in the local wcs and remove it
+    for the version of the PSF in sky coordinates. Then drawing with the wcs will reapply
+    it once, which is correct.
 
     The reference files for the aberrations provide values at a range of wavelengths. We
     interpolate these values to the requested wavelength. The nominal coefficients are
@@ -167,10 +173,10 @@ def getPSF(SCA, bandpass,
                             [default: None]
         pupil_bin:          The binning to apply to the pupil plane image. (See discussion above.)
                             [default: 4]
-        wcs:                The image WCS used to orient the PSF in world coordinates. With no
-                            attitude information, only its local rotation and reflection are
-                            used. With ``boresight`` and ``telescope_PA``, it must be celestial
-                            and is used only to find the sky position at ``SCA_pos``.
+        wcs:                The image WCS used to orient the PSF in world coordinates and to
+                            remove the telescope distortion when projecting to sky coordinates.
+                            If ``boresight`` and ``telescope_PA`` are provided, they are used for
+                            the orientation and the wcs is only used for the telescope distortion.
                             [default: None, which retains the science-image orientation]
         n_waves:            Number of wavelengths to use for setting up interpolation of the
                             chromatic PSF objects, which can lead to much faster image
@@ -291,6 +297,9 @@ def getPSF(SCA, bandpass,
                           n_waves, extra_aberrations, wavelength,
                           gsparams, interpolant)
 
+    if wcs is not None:
+        _, wcs_shear, wcs_theta, flip = wcs.jacobian(image_pos=SCA_pos).getDecomposition()
+
     if boresight is not None:
         # The boresight direction is what Roman defines as the V1 axis.
         # V3 is a fixed direction perpendicular to this. It is normal to the Solar Array
@@ -321,13 +330,18 @@ def getPSF(SCA, bandpass,
         psf = psf.rotate(theta - 60*degrees)
     elif wcs is not None:
         # Without an explicit rotation angle from telescope_PA, we can get a good approximation
-        # to the correct rotation and possible reflection from the WCS directly. We don't want
-        # to apply the distortion, since that's real and needs to get applied when drawing, but
-        # we can use the orthogonal part of the jacobian to orient the PSF nearly correctly.
-        _, _, theta, flip = wcs.jacobian(image_pos=SCA_pos).getDecomposition()
+        # to the correct rotation and possible reflection from the WCS directly.
         if flip:
             psf = psf.transform(0, 1, 1, 0)
-        psf = psf.rotate(theta)
+        psf = psf.rotate(wcs_theta)
+
+    if wcs is not None:
+        # The PSF already includes the telescope distortion via the pupil plane masks.
+        # We don't want to apply that a second time when drawing. So here, we explicitly
+        # remove the telescope distortion for the version in sky coordinates.
+        # Careful -- this needs to happen after rotation because of how getDecomposition
+        # orders the matrix operations.
+        psf = psf.shear(wcs_shear)
 
     return psf
 

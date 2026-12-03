@@ -9,10 +9,9 @@ field/wavelength interpolation and pupil selection. No GalSim products or optica
 method mocks are used. High-frequency OPD is excluded because GalSim does not yet
 include that component. Reference images retain STPSF's native output orientation.
 
-The eight reference cases retain STPSF's SIAF distortion helper and POPPY's
-pixel binning to compare GalSim's WCS rendering. Native optical distortion in the
-new pupil masks is present in both calculations. Use the bundled January 2022 Roman SIAF
-for this comparison. PySIAF also supplies the sky
+The eight reference cases use STPSF's native pixel-integrated detector output.
+The pupil masks already include optical distortion. Use the bundled January 2022
+Roman SIAF to set the area-equivalent local pixel scale and to supply the sky
 positions and telescope attitude, independently of GalSim's TAN-SIP implementation.
 The GalSim WCS fixture uses the preflight references selected by CRDS context
 ``roman_0102.pmap`` for March 20, 2025, which reproduce the bundled SIAF transforms.
@@ -88,23 +87,26 @@ def unclipped_zernike_opd(self, wave):
     return opd
 
 
-def make_reference(sca, band, position, wavelength, aperture, size):
+def make_reference(sca, band, position, wavelength, size, detector_scale=None):
     """Use normal STPSF pupil and aberration selection.
     """
     wfi = stpsf.WFI()
     wfi.detector = 'WFI%02d' % sca
     wfi.filter = band
     wfi.detector_position = position
-    pupil_header = fits.getheader(wfi.pupil)
-    image_scale = wavelength*1.e-9 / (
-        2*pupil_header['NAXIS1']*pupil_header['PUPLSCAL']) * (180/np.pi) * 3600
-    padding = 0
-    if aperture is not None:
-        # Eight samples per detector pixel permit square-pixel integration below.
-        image_scale = (aperture.XSciScale + aperture.YSciScale)/2/8
-        # The distortion warp can sample beyond the requested stamp. Supply a four-pixel
-        # detector margin and crop it after warping, before pixel integration.
-        padding = 4*8
+    if detector_scale is None:
+        pupil_header = fits.getheader(wfi.pupil)
+        wfi.pixelscale = wavelength*1.e-9 / (
+            2*pupil_header['NAXIS1']*pupil_header['PUPLSCAL']) * (180/np.pi) * 3600
+        detector_oversample = 1
+    else:
+        wfi.pixelscale = detector_scale
+        # Use finer subpixel sampling to reduce the integration error in the PSF core.
+        # The default oversample in STPSF is 8, but that led to pretty big differences with
+        # the GalSim code. At oversample=96, the residuals are pretty good. Smaller than the
+        # differences due to the different ways we interpolate the aberrations.
+        detector_oversample = 96
+        wfi.options['output_mode'] = 'detector'
 
     # STPSF adds a detector-specific wavefront-error map to the Zernike aberrations.
     # GalSim currently uses only the Zernike table, so disable that extra map.
@@ -117,29 +119,21 @@ def make_reference(sca, band, position, wavelength, aperture, size):
     wfi._pupilopd = None
     wfi.options['jitter'] = None
     wfi.options['add_ipc'] = False
-    wfi.pixelscale = image_scale
-    result = wfi.calc_psf(monochromatic=wavelength * 1.e-9, fov_pixels=size+2*padding,
-                          detector_oversample=1, fft_oversample=3)
+    result = wfi.calc_psf(monochromatic=wavelength * 1.e-9, fov_pixels=size,
+                          detector_oversample=detector_oversample, fft_oversample=3)
 
-    # The primary image is optical only; detector effects are in separate extensions.
     # Keep STPSF's native output orientation, including its WFI pupil/phase inversion.
     header = fits.Header()
     header['WAVELEN'] = wavelength*1.e-9
     header['DETXPIXL'], header['DETYPIXL'] = position
-    header['PIXELSCL'] = image_scale
-    if aperture is None:
-        image = result[0].data
+    if detector_scale is None:
+        hdu = result[0]
     else:
-        # Integrate the oversampled image over the pixels.
-        # STPSF records zero-based pixels, whereas PySIAF's SCI coordinates are
-        # one-based. This affects only the distortion helper's input metadata.
-        result[0].header['DET_X'] = position[0]+1
-        result[0].header['DET_Y'] = position[1]+1
-        distorted = stpsf.distortion.distort_image(result, aper=aperture)
-        distorted = distorted[padding:-padding, padding:-padding]
-        image = poppy.utils.rebin_array(distorted, rc=(8, 8))
-        header['PIXELSCL'] = image_scale*8
+        # DET_SAMP integrates the optical PSF over detector pixels.
+        hdu = result['DET_SAMP']
         header['SIAFVER'] = pysiaf.__version__
+    header['PIXELSCL'] = hdu.header['PIXELSCL']
+    image = hdu.data
     image /= image.sum()
 
     header['SCA'] = sca
@@ -191,19 +185,23 @@ if __name__ == '__main__':
         for sca, band, position, wavelength in cases:
             aperture = siaf['WFI%02d_FULL' % sca]
             aperture.set_attitude_matrix(attitude)
-            image, header = make_reference(sca, band, position, wavelength,
-                                           aperture, 41*8)
             x, y = position[0]+1, position[1]+1
             ra, dec = aperture.sci_to_sky(x, y)
+            # Finite differences in a local west/north tangent plane give the
+            # independent sky Jacobian. Longitude increments include cos(dec).
+            jacobian = np.empty((2, 2))
+            for column, (dx, dy) in enumerate(((1, 0), (0, 1))):
+                ra1, dec1 = aperture.sci_to_sky(x+dx, y+dy)
+                jacobian[0, column] = -(ra1-ra)*np.cos(np.deg2rad(dec))*3600
+                jacobian[1, column] = (dec1-dec)*3600
+            detector_scale = np.sqrt(abs(np.linalg.det(jacobian)))
+            image, header = make_reference(sca, band, position, wavelength, 41,
+                                           detector_scale=detector_scale)
             header['FPA_RA'], header['FPA_DEC'], header['FPA_PA'] = fpa_ra, fpa_dec, fpa_pa
             header['V1_RA'], header['V1_DEC'], header['V3_PA'] = v1_ra, v1_dec, v1_pa
             header['STAR_RA'], header['STAR_DEC'] = ra, dec
-            # Finite differences in a local west/north tangent plane give the
-            # independent sky Jacobian. Longitude increments include cos(dec).
-            for axis, dx, dy in [('X', 1, 0), ('Y', 0, 1)]:
-                ra1, dec1 = aperture.sci_to_sky(x+dx, y+dy)
-                header['DUD'+axis] = -(ra1-ra)*np.cos(np.deg2rad(dec))*3600
-                header['DVD'+axis] = (dec1-dec)*3600
+            header['DUDX'], header['DUDY'] = jacobian[0]
+            header['DVDX'], header['DVDY'] = jacobian[1]
             hdu_type = fits.PrimaryHDU if not references else fits.ImageHDU
             references.append(hdu_type(image.astype(np.float32), header=header))
 
@@ -212,8 +210,7 @@ if __name__ == '__main__':
         # since one of the diffraction spikes visibly splits into two lines, so the position
         # of this split is a strong validation of the overall orientation of the profile.
         sca, band, position, wavelength = 8, 'F184', (2043, 2043), 1842.
-        image, header = make_reference(sca, band, position, wavelength,
-                                       None, 2049)
+        image, header = make_reference(sca, band, position, wavelength, 2049)
         # Keep the 104-116 degree sector at 350-400 lambda/D used by the spike test,
         # with at least 16 pixels of margin for cubic interpolation. Preserve pixel
         # coordinates relative to the PSF center, which is outside this cutout.
