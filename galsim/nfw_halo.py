@@ -286,7 +286,7 @@ class NFWHalo:
         """Calculate (reduced) shear of halo at specified positions.
 
         Parameters:
-            po:         Position(s) of the source(s), assumed to be post-lensing!
+            pos:        Position(s) of the source(s), assumed to be post-lensing!
                         Valid ways to input this:
 
                         - single `Position` instance
@@ -357,7 +357,7 @@ class NFWHalo:
                         - tuple of lists/arrays: ( xlist, ylist )
 
             z_s:        Source redshift(s).
-            unit:       Angular units of coordinates. [default: galsim.arcsec]
+            units:      Angular units of coordinates. [default: galsim.arcsec]
 
         Returns:
             the convergence, kappa

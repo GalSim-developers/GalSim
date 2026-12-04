@@ -846,7 +846,7 @@ class PowerSpectrum:
 
             units:          The angular units used for the positions.  [default: arcsec]
             reduced:        Whether returned shear(s) should be reduced shears. [default: True]
-            periodi:        Whether the interpolation should treat the positions as being defined
+            periodic:       Whether the interpolation should treat the positions as being defined
                             with respect to a periodic grid, which will wrap them around if they
                             are outside the bounds of the original grid on which shears were
                             defined.  If not, then shears are set to zero for positions outside the
