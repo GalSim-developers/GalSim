@@ -600,6 +600,7 @@ def _download_stpsf_data(version, info, work_dir, quiet, logger):
         # We'll only bother extracting the sources in info['sources']
         only_sources = True
     else:
+        data_dir = data_dir.expanduser()
         # If the given directory exists and has all the files we need, we don't need to do anything.
         if all((data_dir/source).is_file() for source in info['sources']):
             logger.info(f"Using data from {data_dir}")
@@ -857,8 +858,6 @@ def download_roman(args, logger):
             stpsf_data['2.3.0']['dir'] = args.stpsf_2_3_dir
             stpsf_data['2.2.0']['dir'] = args.stpsf_2_2_dir
             for version, info in stpsf_data.items():
-                if info['dir'] is not None:
-                    info['dir'] = info['dir'].expanduser()
                 info['data_dir'] = _download_stpsf_data(version, info, work_dir,
                                                         args.quiet or args.force, logger)
                 if info['data_dir'] is None:
