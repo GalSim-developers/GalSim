@@ -187,12 +187,25 @@ def getWCS(world_pos=None, *, date=None, SCAs=None, boresight=None, telescope_PA
             'Supply world_pos or the pair boresight and telescope_PA.',
             world_pos=world_pos, boresight=boresight, telescope_PA=telescope_PA)
 
-    # Check that the inputs are valid and normalize SCAs.
-    pointing = world_pos if boresight is None else boresight
-    date, SCAs = _parse_WCS_inputs(pointing, telescope_PA, date, SCAs)
-
     # Read the data from the reference file.
     wfi_center, sca_wcs = _read_telescope_wcs(meta_data.share_dir)
+
+    # Check that the pointing and roll are valid.
+    pointing = world_pos if boresight is None else boresight
+    if not isinstance(pointing, coord.CelestialCoord):
+        raise TypeError("Position on the sky must be given as a galsim.CelestialCoord!")
+    if telescope_PA is not None and not isinstance(telescope_PA, coord.Angle):
+        raise TypeError("Position angle must be a galsim.Angle!")
+
+    # Default date if None
+    date = _set_default_date(date)
+
+    # Are we allowed to look here?
+    if not allowedPos(pointing, date):
+        raise GalSimError("Error, Roman cannot look at this position on this date!")
+
+    # Check which SCAs are to be done using a helper routine in the galsim.roman module.
+    SCAs = _parse_SCAs(SCAs)
 
     # We need boresight and telescope_PA for the below calculation.
     # Use defaults or infer them if they weren't provided explicitly.
@@ -269,8 +282,7 @@ def convertCenter(world_pos, SCA, telescope_PA=None, date=None, tol=None):
 
     Parameters:
         world_pos:  A galsim.CelestialCoord indicating the position to observe at the center of the
-                    given SCA.  Note that if the given position is not observable on
-                    the given date, then the routine will raise an exception.
+                    given SCA.
         SCA:        A single number giving the SCA for which the center should be located at
                     ``world_pos``.
         telescope_PA: Position angle of telescope +V3 at the boresight, east of celestial north,
@@ -286,13 +298,10 @@ def convertCenter(world_pos, SCA, telescope_PA=None, date=None, tol=None):
         from ..deprecated import depr
         depr('tol', 2.9, None, 'This parameter is no longer used.')
 
-    if not isinstance(SCA, int):
-        raise TypeError("Must pass in an int corresponding to the SCA")
-    date, _ = _parse_WCS_inputs(world_pos, telescope_PA, date, SCA)
-
     wfi_center, sca_wcs = _read_telescope_wcs(meta_data.share_dir)
     im_cent_pos = PositionD((n_pix+1)/2, (n_pix+1)/2)
     sca_center = sca_wcs[SCA].toWorld(im_cent_pos)
+    date = _set_default_date(date)
 
     # We want the bestPA at the sky position at the center of the focal plane, but we don't
     # know that yet (that's the point of this function), so iterate a few times to update
@@ -463,32 +472,12 @@ def _parse_SCAs(SCAs):
         SCAs = all_SCAs
     return SCAs
 
-def _parse_WCS_inputs(pointing, telescope_PA, date, SCAs):
-    """
-    This routine parses the various input options to getWCS() and returns what the routine needs to
-    do its job.  The reason to pull this out is so other helper routines can use it.
-    """
-
-    # Parse input position
-    if not isinstance(pointing, coord.CelestialCoord):
-        raise TypeError("Position on the sky must be given as a galsim.CelestialCoord!")
-
-    # Get the date. (Vernal equinox in 2025, taken from
-    # http://www.astropixels.com/ephemeris/soleq2001.html, if none was supplied.)
+def _set_default_date(date):
+    # Our default date is the vernal equinox in 2025, taken from
+    # http://www.astropixels.com/ephemeris/soleq2001.html
     if date is None:
         date = datetime.datetime(2025,3,20,9,2,0)
-
-    # Are we allowed to look here?
-    if not allowedPos(pointing, date):
-        raise GalSimError("Error, Roman cannot look at this position on this date!")
-
-    if telescope_PA is not None and not isinstance(telescope_PA, coord.Angle):
-        raise TypeError("Position angle must be a galsim.Angle!")
-
-    # Check which SCAs are to be done using a helper routine in the galsim.roman module.
-    SCAs = _parse_SCAs(SCAs)
-
-    return date, SCAs
+    return date
 
 def allowedPos(world_pos, date):
     """
