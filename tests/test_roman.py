@@ -663,12 +663,6 @@ def test_roman_psfs(run_slow):
         im_achrom.array, im_achrom2.array, decimal=8,
         err_msg='Two PSFs at a given wavelength specified in different ways disagree.')
 
-    # Check that RomanChromaticPSF is picklable. Includes repr, hash, etc.
-    check_pickle(psf_chrom)
-
-    # Check that RomanChromaticPSF.wave_list makes sense
-    assert psf_chrom.original.wave_list[0] < use_lam < psf_chrom.original.wave_list[-1]
-
     # Make a very limited check that interpolation works: just 2 wavelengths, 1 SCA.
     # use the blue and red limits for Z087:
     blue_limit = all_bp['Z087'].blue_limit
@@ -765,6 +759,65 @@ def test_roman_psfs(run_slow):
     assert_raises(ValueError, galsim.roman.getPSF, 30, None)
     assert_raises(ValueError, galsim.roman.getPSF, 0, None)
     assert_raises(ValueError, galsim.roman.getPSF, 3, 'short', n_waves=10)
+
+
+@timer
+def test_RomanChromaticPSF():
+    """Test basic functionality of the RomanChromaticPSF class.
+    """
+    from galsim.roman.roman_psfs import RomanChromaticPSF
+
+    # Use a synthetic aberration table with a varying defocus and OPD in meters.
+    waves = [450, 525, 625, 800]
+    aberrations = np.zeros((4, 5))
+    aberrations[:, 4] = np.array([10., 20., 40., 60.])*1.e-9
+    aperture = galsim.Aperture(lam=600., diam=2.)
+    optics = RomanChromaticPSF(waves, aberrations, aperture, 425., 825.)
+    np.testing.assert_array_equal(optics.wave_list, waves)
+
+    # Between knots, interpolate the OPD in meters before converting to waves.
+    for wave, defocus_nm in [(450., 10.), (575., 30.), (625., 40.), (800., 60.)]:
+        monochromatic = optics.evaluateAtWavelength(wave)
+        np.testing.assert_allclose(monochromatic._screen.aberrations[4], defocus_nm/wave)
+
+    # Outside the wavelength range, but inside the limits, it uses the nearest value.
+    for wave, defocus_nm in [(425., 10.), (449., 10.), (801., 60.), (825., 60.)]:
+        monochromatic = optics.evaluateAtWavelength(wave)
+        np.testing.assert_allclose(monochromatic._screen.aberrations[4], defocus_nm/wave)
+
+    # Outside the red/blue limits, it raises an error.
+    for wave in [400., 850.]:
+        with assert_raises(galsim.GalSimRangeError):
+            optics.evaluateAtWavelength(wave)
+
+    # Check picklability. Also includes repr, hash, eq.
+    check_pickle(optics)
+
+    # A rotation (or other similar transformation) adds the limits to the wave_list.
+    rotated = optics.rotate(30*galsim.degrees)
+    np.testing.assert_array_equal(rotated.wave_list, [425, *waves, 825])
+
+    # The version we get from getPSF retains the underlying RomanChromaticPSF samples.
+    psf = galsim.roman.getPSF(5, 'Z087', pupil_bin=8)
+    np.testing.assert_array_equal(psf.wave_list[1:-1], psf.original.wave_list)
+
+    # The limits are the limits of the bandpass.
+    bandpass = galsim.roman.getBandpass('Z087')
+    assert psf.wave_list[0] == bandpass.blue_limit
+    assert psf.wave_list[-1] == bandpass.red_limit
+
+    # Applying an SED retains its samples within the Roman PSF's valid range.
+    sed = galsim.SED(galsim.LookupTable([100., 500., 600., 700., 2000.], [0., 1., 2., 1., 0.],
+                                        interpolant='linear'),
+                     wave_type='nm', flux_type='fphotons')
+    spectral = rotated * sed
+    np.testing.assert_array_equal(spectral.wave_list, [425, 450, 500, 525, 600, 625, 700, 800, 825])
+
+    # A sum or convolution retains the samples from each component within their shared range.
+    other = RomanChromaticPSF([550, 650], np.zeros((2, 5)), aperture, 550., 650.)
+    np.testing.assert_array_equal((rotated + other).wave_list, [550, 625, 650])
+    combined = galsim.Convolve(spectral, other)
+    np.testing.assert_array_equal(combined.wave_list, [550, 600, 625, 650])
 
 
 @timer

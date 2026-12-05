@@ -429,10 +429,13 @@ def _get_single_PSF(SCA, bandpass, SCA_pos, pupil_bin,
         pupil_number = column*5+row
     aper = _make_aperture(SCA, pupil_band, pupil_number, pupil_bin, wave, gsparams)
 
+    if wavelength is None or extra_aberrations is not None:
+        bp = getBandpass(bandpass)
+
     if extra_aberrations is not None:
         # extra_aberrations is given in waves at the bandpass's effective wavelength.
         # Convert this to the optical path difference (OPD) in meters.
-        fiducial_wave = getBandpass(bandpass).effective_wavelength
+        fiducial_wave = bp.effective_wavelength
         use_aberrations[..., :len(extra_aberrations)] += (
             np.asarray(extra_aberrations)*fiducial_wave*1.e-9)
 
@@ -443,10 +446,9 @@ def _get_single_PSF(SCA, bandpass, SCA_pos, pupil_bin,
 
     # Now set up the PSF, including the option to interpolate over waves
     if wavelength is None:
-        PSF = RomanChromaticPSF(waves, use_aberrations, aper, gsparams, interpolant)
+        PSF = RomanChromaticPSF(waves, use_aberrations, aper, bp.blue_limit, bp.red_limit,
+                                gsparams, interpolant)
         if n_waves is not None:
-            # To decide the range of wavelengths to use, check the bandpass.
-            bp = getBandpass(bandpass)
             PSF = PSF.interpolate(waves=np.linspace(bp.blue_limit, bp.red_limit, n_waves),
                                   oversample_fac=1.5)
     else:
@@ -532,10 +534,12 @@ class RomanChromaticPSF(ChromaticOpticalPSF):
     """An optical PSF that lets the OPD vary with wavelength according to the given
     tabulated values.
     """
-
-    def __init__(self, waves, aberrations, aper, gsparams, interpolant):
+    def __init__(self, waves, aberrations, aper, blue_limit, red_limit,
+                 gsparams=None, interpolant='lanczos15'):
         self._waves = np.asarray(waves)
         self._aberrations = np.asarray(aberrations)
+        self.blue_limit = float(blue_limit)
+        self.red_limit = float(red_limit)
         index = len(self._waves)//2
         wave = self._waves[index]
         nominal = self._aberrations[index]/(wave*1.e-9)
@@ -547,19 +551,24 @@ class RomanChromaticPSF(ChromaticOpticalPSF):
         return self._waves
 
     def evaluateAtWavelength(self, wave):
+        if not self.blue_limit <= wave <= self.red_limit:
+            raise GalSimRangeError("Wavelength is outside the Roman PSF range.", wave,
+                                   self.blue_limit, self.red_limit)
         aberrations = _interp_wavelength(self._waves, self._aberrations, wave)
         return OpticalPSF(lam=wave, diam=self.diam, aberrations=aberrations/(wave*1.e-9),
                           aper=self._aper, gsparams=self.gsparams, interpolant=self.interpolant)
 
     def __eq__(self, other):
         return (isinstance(other, RomanChromaticPSF) and super().__eq__(other)
+                and self.blue_limit == other.blue_limit and self.red_limit == other.red_limit
                 and np.array_equal(self._waves, other._waves)
                 and np.array_equal(self._aberrations, other._aberrations))
 
     def __hash__(self):
-        return hash((super().__hash__(), tuple(self._waves), tuple(self._aberrations.ravel())))
+        return hash((super().__hash__(), tuple(self._waves), tuple(self._aberrations.ravel()),
+                     self.blue_limit, self.red_limit))
 
     def __repr__(self):
-        return ('galsim.roman.roman_psfs.RomanChromaticPSF(%r, %r, %r, %r, %r)' %
+        return ('galsim.roman.roman_psfs.RomanChromaticPSF(%r, %r, %r, %r, %r, %r, %r)' %
                 (self._waves.tolist(), self._aberrations.tolist(), self._aper,
-                 self.gsparams, self.interpolant))
+                 self.blue_limit, self.red_limit, self.gsparams, self.interpolant))
