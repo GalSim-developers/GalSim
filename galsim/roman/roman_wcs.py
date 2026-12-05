@@ -121,7 +121,8 @@ def _infer_boresight(world_pos, wfi_center, telescope_PA):
     # trial value and update the boresight based on that.
     # We stop when we are within about 1 arcsec of the right position.
     prev = None
-    for _ in range(10):  # Typically takes at most 3 iterations.
+    # Typically takes at most 3 iterations.
+    for _ in range(10):  # pragma: no branch
         target = _telescope_to_sky(wfi_center, _v1_axis, boresight, telescope_PA)
         error = target.distanceTo(world_pos)
 
@@ -309,7 +310,7 @@ def convertCenter(world_pos, SCA, telescope_PA=None, date=None, tol=None):
     # estimate.
     # If telescope_PA is given, we don't iterate.
     sky_center = world_pos
-    for _ in range(5):
+    for _ in range(5):  # pragma: no branch
         if telescope_PA is None:
             pa = bestPA(sky_center, date)
             if pa is None:
