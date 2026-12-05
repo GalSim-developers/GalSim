@@ -182,11 +182,11 @@ def mock_crds_downloads(root):
     # download code whether we already have the underlying wcs data name, called an rmap
     # Here we have 3 contexts. Three of them refer to the same rmap number, and one has a
     # different one.
-    context_maps = {91: 6, 92: 6, 93: 7, 94: 6}
+    context_maps = {91: 6, 92: 6, 93: 7, 94: 6, 95: None}
     for context_number, rmap_number in context_maps.items():
         context = f'roman_{context_number:04d}.pmap'
         instrument = f'roman_wfi_{context_number:04d}.imap'
-        distortion = f'roman_wfi_distortion_{rmap_number:04d}.rmap'
+        distortion = 'N/A' if rmap_number is None else f'roman_wfi_distortion_{rmap_number:04d}.rmap'
         write_mapping(context, dict(mapping='PIPELINE', parkey=('ROMAN.META.INSTRUMENT.NAME',)),
                       {'WFI': instrument})
         write_mapping(instrument, dict(mapping='INSTRUMENT', instrument='WFI', parkey=('REFTYPE',)),
@@ -447,6 +447,16 @@ def test_download_roman():
         assert sky_filename.read_bytes() == files[sky_url]
         assert version_file.read_text() == old_version
 
+        # Declining to download into a new local STPSF directory preserves the installation.
+        args.stpsf_2_3_dir = root/'declined-stpsf-data'
+        version_file.write_text(installed_version.replace('2.3.0 2.2.0', '2.3.0'))
+        old_version = version_file.read_text()
+        mock_urlopen.reset_mock()
+        with mock.patch('galsim.download_cosmos.get_input', return_value='n'):
+            download_roman.download_roman(args, logger)
+        assert version_file.read_text() == old_version
+        mock_urlopen.assert_not_called()
+
         # The --force option with local input directories overwrites existing share files.
         args.force = True
         args.stpsf_2_3_dir = data_dir_2_3
@@ -696,6 +706,28 @@ def test_update_crds():
         with pyfits.open(filename) as hdus:
             assert hdus[0].header['DISTORTION_MAP'] == 'roman_wfi_distortion_0007.rmap'
             assert hdus['WFI01'].header['ASDFFILE'] == 'roman_wfi_distortion_0007.asdf'
+
+        # A malformed context raises an error and leaves the current WCS installed.
+        installed_version = version_file.read_text()
+        args.crds_context = 'invalid'
+        with assert_raises(ValueError) as error:
+            download_roman.download_roman(args, logger)
+        assert 'Invalid Roman CRDS context' in str(error.exception)
+        assert version_file.read_text() == installed_version
+
+        # Likewise a context that doesn't have a distortion map.
+        args.crds_context = '95'
+        with assert_raises(ValueError) as error:
+            download_roman.download_roman(args, logger)
+        assert 'has no WFI distortion map' in str(error.exception)
+        assert version_file.read_text() == installed_version
+
+    # If crds isn't installed, it raises an error that explains how to install the extra
+    # dependencies required for galsim_download_roman.
+    with mock.patch.dict(sys.modules, {'crds': None}):
+        with assert_raises(ImportError) as error:
+            download_roman.download_roman(args, logger)
+    assert 'galsim[roman]' in str(error.exception)
     remove_handler()
 
 
@@ -873,6 +905,14 @@ def test_convert_highres_pupils():
     assert constants['pupil_plane_scale'] == 0.01
     np.testing.assert_allclose(constants['obscuration'], 0.30, rtol=0, atol=0.002)
 
+    # There is a slightly different path if dir=None. In this case the files get moved
+    # rather than copied, since we don't need to save the download version.
+    source = source_dir/'WFI'/'pupils'/'RST_WIM_Filter_F129_WFI02.fits.gz'
+    original = source.read_bytes()
+    data_info['stpsf_data']['2.2.0']['dir'] = None
+    download_roman.convert_highres_pupils(data_info, output, constants, logger)
+    assert (output/constants['pupil_plane_file']).read_bytes() == original
+
 
 @timer
 def test_convert_throughputs():
@@ -898,6 +938,14 @@ def test_convert_throughputs():
     with mock.patch.object(download_roman, 'urlopen', return_value=BytesIO(effective_area)):
         download_roman.convert_throughputs(data_info, output, constants, logger)
     assert constants['collecting_area'] == 36000.
+
+    # If the effective_area and throughput are not consistent with a single overall normalization,
+    # it rejects the calculation and raises an error.
+    wrong_area = effective_area.replace(b'1.2,0', b'1.2,0.5')
+    with mock.patch.object(download_roman, 'urlopen', return_value=BytesIO(wrong_area)):
+        with assert_raises(ValueError) as error:
+            download_roman.convert_throughputs(data_info, output, {}, logger)
+    assert 'throughput and effective-area tables disagree' in str(error.exception)
 
 
 @timer
@@ -1008,6 +1056,50 @@ def test_missing_roman_data():
         assert 'installed: 2.2.0' in str(error.exception)
         assert 'required: 2.3.0 2.2.0' in str(error.exception)
         assert 'galsim_download_roman to update' in str(error.exception)
+
+    # The other front-end user functions give similar errors:
+    bandpass = galsim.roman.getBandpass('H158')
+    world_pos = galsim.CelestialCoord(90*galsim.degrees, 0*galsim.degrees)
+    constants_file = roman_dir/'roman_constants.json'
+    constants_file.unlink(missing_ok=True) # in case written in a previous test run.
+    with mock.patch.object(galsim.meta_data, 'share_dir', str(root)):
+        # getWCS
+        with assert_raises(OSError) as error:
+            galsim.roman.getWCS(world_pos=world_pos)
+        assert 'Roman WCS data are missing' in str(error.exception)
+        assert 'galsim_download_roman' in str(error.exception)
+
+        # getBandpass or getBandpasses (same message)
+        with assert_raises(OSError) as error:
+            galsim.roman.getBandpass('H158')
+        assert 'Roman throughput data are missing' in str(error.exception)
+        assert 'galsim_download_roman' in str(error.exception)
+
+        # applyIPC
+        with assert_raises(OSError) as error:
+            galsim.roman.applyIPC(galsim.ImageD(5,5), SCA=1)
+        assert 'Roman IPC kernels are missing' in str(error.exception)
+        assert 'galsim_download_roman' in str(error.exception)
+
+        # accessing a constant
+        with assert_raises(OSError) as error:
+            galsim.roman.diameter
+        assert 'Roman constants are missing' in str(error.exception)
+        assert 'galsim_download_roman' in str(error.exception)
+
+        # getSkyLevel actually hits the missing constants file first:
+        with assert_raises(OSError) as error:
+            galsim.roman.getSkyLevel(bandpass=bandpass, world_pos=world_pos)
+        assert 'Roman constants are missing' in str(error.exception)
+        assert 'galsim_download_roman' in str(error.exception)
+
+        # ... but if the constants are preset and not the background, it gives a message about
+        # the backgrounds being missing.
+        constants_file.write_text('{"collecting_area": 36000}\n')
+        with assert_raises(OSError) as error:
+            galsim.roman.getSkyLevel(bandpass=bandpass, world_pos=world_pos)
+        assert 'Roman sky background data are missing' in str(error.exception)
+        assert 'galsim_download_roman' in str(error.exception)
 
 
 if __name__ == '__main__':

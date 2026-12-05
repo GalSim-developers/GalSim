@@ -133,10 +133,32 @@ def test_roman_wcs():
     sun_pa = galsim.roman.bestPA(sun_pos, test_date)
     assert sun_pa is None
 
+    # When the pointing is exactly at either pole, north and south are ill-defined. We choose
+    # to define them as the direction for a point slightly off the exact pole with the given RA.
+    north1 = galsim.CelestialCoord(0*galsim.degrees, 90*galsim.degrees)
+    north2 = galsim.CelestialCoord(45*galsim.degrees, 90*galsim.degrees)
+    south1 = galsim.CelestialCoord(0*galsim.degrees, -90*galsim.degrees)
+    south2 = galsim.CelestialCoord(45*galsim.degrees, -90*galsim.degrees)
+    north1_pa = galsim.roman.bestPA(north1, test_date)
+    north2_pa = galsim.roman.bestPA(north2, test_date)
+    south1_pa = galsim.roman.bestPA(south1, test_date)
+    south2_pa = galsim.roman.bestPA(south2, test_date)
+    np.testing.assert_allclose(abs(north1_pa.deg), 180, atol=0.1)
+    np.testing.assert_allclose(north2_pa.deg, -135, atol=0.1)
+    np.testing.assert_allclose(south1_pa.deg, 0, atol=0.1)
+    np.testing.assert_allclose(south2_pa.deg, -45, atol=0.1)
+
+    # Check various invalid inputs to getWCS:
+    # Invalid to give both world_pos and boresight.
+    with assert_raises(galsim.GalSimIncompatibleValuesError):
+        galsim.roman.getWCS(world_pos=pos, boresight=default_wcs.boresight, telescope_PA=pa)
+    # Invalid to give boresight without telescope_PA or vice versa.
+    with assert_raises(galsim.GalSimIncompatibleValuesError):
+        galsim.roman.getWCS(boresight=default_wcs.boresight)
+    with assert_raises(galsim.GalSimIncompatibleValuesError):
+        galsim.roman.getWCS(telescope_PA=pa)
     with assert_raises(TypeError):
         galsim.roman.getWCS(world_pos=galsim.PositionD(300,400))
-    with assert_raises(TypeError):
-        galsim.roman.convertCenter(pos, 3.5)
     with assert_raises(galsim.GalSimError):
         galsim.roman.getWCS(world_pos=sun_pos, date=test_date)
     with assert_raises(TypeError):
@@ -150,6 +172,9 @@ def test_roman_wcs():
         galsim.roman.findSCA(wcs_dict=None, world_pos=pos)
     with assert_raises(TypeError):
         galsim.roman.findSCA(wcs_dict=gs_wcs_dict, world_pos=galsim.PositionD(300,400))
+
+    with assert_raises(galsim.GalSimError):
+        galsim.roman.convertCenter(sun_pos, 1, date=test_date)
 
     # Trying to get the WCS without running galsim_download_roman doesn't work and
     # tells the user to run that command.
@@ -638,6 +663,12 @@ def test_roman_psfs(run_slow):
         im_achrom.array, im_achrom2.array, decimal=8,
         err_msg='Two PSFs at a given wavelength specified in different ways disagree.')
 
+    # Check that RomanChromaticPSF is picklable. Includes repr, hash, etc.
+    check_pickle(psf_chrom)
+
+    # Check that RomanChromaticPSF.wave_list makes sense
+    assert psf_chrom.original.wave_list[0] < use_lam < psf_chrom.original.wave_list[-1]
+
     # Make a very limited check that interpolation works: just 2 wavelengths, 1 SCA.
     # use the blue and red limits for Z087:
     blue_limit = all_bp['Z087'].blue_limit
@@ -806,6 +837,9 @@ def test_roman_basic_numbers():
     pupil = galsim.fits.read(galsim.roman.pupil_plane_file, read_header=True)
     assert pupil.array.shape == (2048, 2048)
     np.testing.assert_allclose(galsim.roman.pupil_plane_scale, pupil.header['PIXELSCL'])
+
+    # Check that the contents of the constants file are included in Python's dir
+    assert 'collecting_area' in dir(galsim.roman)
 
 
 @timer
