@@ -28,19 +28,25 @@ from test_download import remove_handler
 from galsim._pyfits import pyfits
 
 
-def make_stpsf_2_3_data(data_dir, waves):
-    """Write a small version of the 2.3.0 reference data for quicker testing.
+fixture_dir = Path(__file__).parent/'output'
+stpsf_2_3_dir = fixture_dir/'stpsf-2.3-data'
+stpsf_2_2_dir = fixture_dir/'stpsf-2.2-data'
+aberration_dir = fixture_dir/'stpsf-aberrations'
+crds_cache = fixture_dir/'crds'
+crds_context_maps = {91: 6, 92: 6, 93: 7, 94: 6, 95: None}
+
+
+def make_aberration_tables(data_dir, waves):
+    """Write synthetic STPSF aberration tables at the requested wavelengths.
     """
     if data_dir.exists():
         shutil.rmtree(data_dir)
     tables = [(band, 25, 210) for band in
               ['F062', 'F087', 'F106', 'F129', 'F146', 'F158', 'F184', 'F213']]
     tables += [('GRISM0', 5, 45), ('GRISM1', 5, 45), ('PRISM', 5, 45)]
-    pupil_bands = [band for band, _, _ in tables[:8]] + ['Prism', 'Grism']
     source_dir = data_dir/'WFI'/'aberrations'
     source_dir.mkdir(parents=True, exist_ok=True)
     (data_dir/'version.txt').write_text('2.3.0\n')
-    (data_dir/'other-data.txt').write_text('Some other data file we do not use.\n')
     for band, nf, nz in tables:
         source = source_dir/(
             f'{band}_{nf}fields_zernike_Z{nz}_multiwavelength.csv')
@@ -61,7 +67,15 @@ def make_stpsf_2_3_data(data_dir, waves):
                                     (0, 4000), (4000, 4000)][position-1]
                         writer.writerow([
                             sca, position, wave, x, y]+coefficients)
+    return tables
 
+
+def make_stpsf_2_3_data(data_dir):
+    """Write a small version of the 2.3.0 reference data for quicker testing.
+    """
+    tables = make_aberration_tables(data_dir, [1000.])
+    pupil_bands = [band for band, _, _ in tables[:8]] + ['Prism', 'Grism']
+    (data_dir/'other-data.txt').write_text('Some other data file we do not use.\n')
     for sca in range(1, 19):
         filters = data_dir/'WFI'/'filters'/f'WFI{sca:02d}'
         filters.mkdir(parents=True)
@@ -157,17 +171,9 @@ def make_crds_references(cache, rmap_numbers):
     return references
 
 
-@contextmanager
-def mock_crds_downloads(root):
-    """Mock a small version of the CRDS download data, so the tests don't rely on
-    real URL requests.
+def make_crds_mappings(cache):
+    """Write the CRDS context and instrument mappings for the synthetic references.
     """
-    import crds
-    from crds.client import api
-
-    cache = root/'crds'
-    references = make_crds_references(cache, (6, 7))
-
     def write_mapping(name, header, selector):
         header.update(name=name, observatory='ROMAN', derived_from='')
         text = 'header = {\n' + ''.join(f'    {key!r}: {value!r},\n'
@@ -182,8 +188,7 @@ def mock_crds_downloads(root):
     # download code whether we already have the underlying wcs data name, called an rmap
     # Here we have 3 contexts. Three of them refer to the same rmap number, and one has a
     # different one.
-    context_maps = {91: 6, 92: 6, 93: 7, 94: 6, 95: None}
-    for context_number, rmap_number in context_maps.items():
+    for context_number, rmap_number in crds_context_maps.items():
         context = f'roman_{context_number:04d}.pmap'
         instrument = f'roman_wfi_{context_number:04d}.imap'
         distortion = 'N/A' if rmap_number is None else f'roman_wfi_distortion_{rmap_number:04d}.rmap'
@@ -192,14 +197,33 @@ def mock_crds_downloads(root):
         write_mapping(instrument, dict(mapping='INSTRUMENT', instrument='WFI', parkey=('REFTYPE',)),
                       {'DISTORTION': distortion})
 
+
+def setup_module():
+    """Build the shared synthetic STPSF and CRDS inputs once for this module.
+    """
+    global stpsf_2_3_tables, pupil_bands, pupil_prefixes, crds_references
+    stpsf_2_3_tables, pupil_bands = make_stpsf_2_3_data(stpsf_2_3_dir)
+    pupil_prefixes = make_stpsf_2_2_data(stpsf_2_2_dir)
+    make_aberration_tables(aberration_dir, [1000., 1500.])
+    crds_references = make_crds_references(crds_cache, (6, 7))
+    make_crds_mappings(crds_cache)
+
+
+@contextmanager
+def mock_crds_downloads():
+    """Serve the synthetic CRDS files in place of real downloads.
+    """
+    import crds
+    from crds.client import api
+
     def get_references(parameters, reftypes, context, observatory):
         context_number = int(Path(context).stem.removeprefix('roman_'))
         detector = parameters['ROMAN.META.INSTRUMENT.DETECTOR']
         sca = int(detector[3:])
-        return {'distortion': str(references[context_maps[context_number], sca])}
+        return {'distortion': str(crds_references[crds_context_maps[context_number], sca])}
 
     def dump_mappings(context, mappings):
-        return {name: str(cache/name) for name in mappings}
+        return {name: str(crds_cache/name) for name in mappings}
 
     # Mock the functions in crds to have it serve our fake files rather than real data.
     with mock.patch.object(crds, 'get_default_context', return_value='roman_0093.pmap') as latest, \
@@ -347,10 +371,8 @@ def test_download_roman():
     """
     # Make a small version of the data to check installation.
     root = Path('output')
-    data_dir_2_3 = root/'stpsf-data'
-    tables, pupils = make_stpsf_2_3_data(data_dir_2_3, [1000.])
-    data_dir_2_2 = root/'stpsf-2.2-data'
-    prefixes = make_stpsf_2_2_data(data_dir_2_2)
+    data_dir_2_3 = stpsf_2_3_dir
+    data_dir_2_2 = stpsf_2_2_dir
 
     # The declared sources match both reference fixtures, excluding unrelated data.
     for version, directory in [('2.3.0', data_dir_2_3), ('2.2.0', data_dir_2_2)]:
@@ -386,7 +408,7 @@ def test_download_roman():
          mock.patch.dict(download_roman.data_info['sky_data'], sha256=checksum), \
          mock.patch.object(download_roman, 'urlopen',
                            side_effect=lambda url: BytesIO(files[url])) as mock_urlopen, \
-         mock_crds_downloads(root):
+         mock_crds_downloads():
         remove_handler()
         download_roman.main(['--dir', str(installed),
                              '--stpsf-2.3-dir', str(data_dir_2_3),
@@ -400,9 +422,9 @@ def test_download_roman():
         version_file = installed/'version.txt'
         assert version_file.read_text() == installed_version
         filenames = list(installed.glob('Roman_postSCIPA_aberrations_*.npz'))
-        assert len(filenames) == len(tables)
-        assert len(list(installed.glob('Roman_pupils_*.npz'))) == 18 * len(pupils)
-        assert len(list(installed.glob('RST_HighresPupil_*.fits.gz'))) == 18 * len(prefixes)
+        assert len(filenames) == len(stpsf_2_3_tables)
+        assert len(list(installed.glob('Roman_pupils_*.npz'))) == 18 * len(pupil_bands)
+        assert len(list(installed.glob('RST_HighresPupil_*.fits.gz'))) == 18 * len(pupil_prefixes)
         assert (installed/'Roman_throughputs.npz').is_file()
         assert (installed/'Roman_ipc_kernels.npz').is_file()
         assert (installed/'Roman_sky_spectra.npz').is_file()
@@ -508,17 +530,20 @@ def test_download_roman():
 
         # If there is a failure during one of the converters, the existing installed files
         # are not overwritten or left in an inconsistent state.
-        (data_dir_2_2/'version.txt').write_text('2.1.0\n')
+        source_version = data_dir_2_2/'version.txt'
         before = filename.read_bytes()
-        with assert_raises(ValueError):
-            # This fails because the nominal 2.2 directory was actually 2.1.
-            download_roman.download_roman(args, logger)
+        source_version.write_text('2.1.0\n')
+        try:
+            with assert_raises(ValueError):
+                # This fails because the nominal 2.2 directory was actually 2.1.
+                download_roman.download_roman(args, logger)
+        finally:
+            source_version.write_text('2.2.0\n')
         assert filename.read_bytes() == before
         assert version_file.read_text() == installed_version
 
         # If the CRDS conversion fails, it doesn't install anything.
         # Any existing installed files are unchanged.
-        (data_dir_2_2/'version.txt').write_text('2.2.0\n')
         filename.write_bytes(b'Existing optical data')
         missing_reference = root/'missing-distortion.asdf'
         with mock.patch('crds.getreferences', return_value={'distortion': str(missing_reference)}):
@@ -557,7 +582,7 @@ def test_roman_download_links():
     logger = logging.getLogger('galsim')
 
     with mock.patch.object(download_roman, 'share_dir', str(normal_share)), \
-         mock_crds_downloads(root):
+         mock_crds_downloads():
         # If the requested dir to link to is just the normal location, no link is necessary.
         roman.mkdir(parents=True, exist_ok=True)
         (roman/'version.txt').write_text(installed_version)
@@ -630,7 +655,7 @@ def test_update_crds():
     args = download_roman.parse_args(['--dir', str(destination), '--nolink', '--crds-context', '91'])
     logger = logging.getLogger('galsim')
 
-    with mock_crds_downloads(root) as latest:
+    with mock_crds_downloads() as latest:
         # At the start, context 90 is installed with rmap 5.
         # The STPSF data is already "2.3.0 2.2.0", so download_roman ignores it and only
         # updates the CRDS data.
@@ -737,8 +762,7 @@ def test_convert_aberrations():
     """
     # Convert small versions of the tables for quicker testing.
     root = Path('output')
-    data_dir = root/'stpsf-data'
-    make_stpsf_2_3_data(data_dir, [1000., 1500.])
+    data_dir = aberration_dir
     data_info = {
         'stpsf_data': {
             '2.3.0': {
@@ -815,7 +839,10 @@ def test_convert_aberrations():
 
     # Incompatible reference-data versions are rejected before overwriting output.
     before = filename.read_bytes()
-    (data_dir/'version.txt').write_text('2.0.0\n')
+    incompatible = root/'incompatible-stpsf-2.3'
+    incompatible.mkdir(exist_ok=True)
+    (incompatible/'version.txt').write_text('2.0.0\n')
+    data_info['stpsf_data']['2.3.0']['data_dir'] = incompatible
     with assert_raises(ValueError):
         download_roman.convert_aberrations(data_info, output_dir, {}, logger)
     assert filename.read_bytes() == before
@@ -826,8 +853,7 @@ def test_convert_pupils():
     """Check the conversion of pupil plane images.
     """
     root = Path('output')
-    data_dir = root/'stpsf-data'
-    make_stpsf_2_3_data(data_dir, [1000.])
+    data_dir = stpsf_2_3_dir
     data_info = {
         'stpsf_data': {
             '2.3.0': {
@@ -861,7 +887,10 @@ def test_convert_pupils():
     # An incompatible upstream release is rejected before replacing converted data.
     filename = output/'Roman_pupils_F062_SCA01.npz'
     before = filename.read_bytes()
-    (data_dir/'version.txt').write_text('2.2.0\n')
+    incompatible = root/'incompatible-stpsf-2.3'
+    incompatible.mkdir(exist_ok=True)
+    (incompatible/'version.txt').write_text('2.2.0\n')
+    data_info['stpsf_data']['2.3.0']['data_dir'] = incompatible
     with assert_raises(ValueError):
         download_roman.convert_pupils(data_info, output, {}, logger)
     assert filename.read_bytes() == before
@@ -874,8 +903,7 @@ def test_convert_highres_pupils():
     # Reusable STPSF inputs remain intact while every staged pupil preserves its original bytes.
     # Keep small test artifacts in output for inspection after failures.
     root = Path('output')
-    source_dir = root/'stpsf-2.2-data'
-    prefixes = make_stpsf_2_2_data(source_dir)
+    source_dir = stpsf_2_2_dir
     data_info = {
         'stpsf_data': {
             '2.2.0': {
@@ -892,7 +920,7 @@ def test_convert_highres_pupils():
     download_roman.convert_highres_pupils(data_info, output, constants, logger)
 
     # Check that the copied fits files are identical to the originals.
-    for band, prefix in prefixes.items():
+    for band, prefix in pupil_prefixes.items():
         for sca in range(1, 19):
             source = source_dir/'WFI'/'pupils'/f'{prefix}_WFI{sca:02d}.fits.gz'
             target = output/f'RST_HighresPupil_{band}_WFI{sca:02d}.fits.gz'
@@ -909,7 +937,10 @@ def test_convert_highres_pupils():
     # rather than copied, since we don't need to save the download version.
     source = source_dir/'WFI'/'pupils'/'RST_WIM_Filter_F129_WFI02.fits.gz'
     original = source.read_bytes()
+    downloaded = root/'stpsf-2.2-download'
+    shutil.copytree(source_dir, downloaded, dirs_exist_ok=True)
     data_info['stpsf_data']['2.2.0']['dir'] = None
+    data_info['stpsf_data']['2.2.0']['data_dir'] = downloaded
     download_roman.convert_highres_pupils(data_info, output, constants, logger)
     assert (output/constants['pupil_plane_file']).read_bytes() == original
 
@@ -919,8 +950,7 @@ def test_convert_throughputs():
     """Check that throughput conversion derives the correct collecting area in cm^2.
     """
     root = Path('output')
-    data_dir = root/'stpsf-data'
-    make_stpsf_2_3_data(data_dir, [1000.])
+    data_dir = stpsf_2_3_dir
     output = root/'converted'
     output.mkdir(exist_ok=True)
     data_info = {
@@ -987,13 +1017,12 @@ def test_convert_wcs():
     output.mkdir(exist_ok=True)
     filename = output/'Roman_wcs.fits'
     filename.unlink(missing_ok=True)
-    references = make_crds_references(root/'crds', (6,))
     data_info = {
         'crds_data': {
             'context': 'roman_0091.pmap',
             'distortion_map': 'roman_wfi_distortion_0006.rmap',
             'crds_client_version': 'test',
-            'sources': [references[6, sca] for sca in range(1, 19)],
+            'sources': [crds_references[6, sca] for sca in range(1, 19)],
         },
         'filenames': [],
     }
