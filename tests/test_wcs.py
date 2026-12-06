@@ -2401,6 +2401,14 @@ def test_gsfitswcs(run_slow):
 
         do_wcs_image(wcs, 'GSFitsWCS_'+tag, run_slow)
 
+    # A SIP header with only forward coefficients still supports sky-to-pixel conversion.
+    sip_file, sip_refs = references['SIP']
+    header = galsim.FitsHeader(sip_file, dir=dir)
+    for key in list(header):
+        if key.startswith(('AP_', 'BP_')):
+            del header[key]
+    do_ref(galsim.GSFitsWCS(header=header), sip_refs, 'GSFitsWCS SIP without inverse coefficients')
+
     # tpv_odd.fits is a modified version to have (unsupported) odd powers of r.
     with assert_raises(galsim.GalSimNotImplementedError):
         galsim.GSFitsWCS('tpv_odd.fits', dir=dir)

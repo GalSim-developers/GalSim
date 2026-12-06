@@ -2031,6 +2031,13 @@ class ChromaticTransformation(ChromaticObject):
         """
         return self._original
 
+    @property
+    def wave_list(self):
+        if not self.chromatic and self._redshift is None and not callable(self._flux_ratio):
+            return utilities.combine_wave_list([self.original])[0]
+        else:
+            return utilities.combine_wave_list(self.original, self.sed)[0]
+
     def __eq__(self, other):
         if self is other: return True
         if not (isinstance(other, ChromaticTransformation) and
@@ -2519,6 +2526,10 @@ class ChromaticSum(ChromaticObject):
         sed = self.obj_list[0].ref_sed
         return all(obj.ref_sed == sed for obj in self.obj_list[1:])
 
+    @property
+    def wave_list(self):
+        return utilities.combine_wave_list(self.obj_list)[0]
+
     @lazy_property
     def ref_sed(self):
         if self._all_ref_sed_equal:
@@ -2862,6 +2873,10 @@ class ChromaticConvolution(ChromaticObject):
     @lazy_property
     def ref_flux(self):
         return np.prod([obj.ref_flux for obj in self.obj_list])
+
+    @property
+    def wave_list(self):
+        return utilities.combine_wave_list(self.obj_list)[0]
 
     @property
     def gsparams(self):

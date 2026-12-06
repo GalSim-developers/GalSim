@@ -25,119 +25,116 @@ background level, for which the main contribution is zodiacal light.
 import numpy as np
 import os
 
-from .. import degrees, radians, CelestialCoord
+from .. import degrees, LookupTable, SED
 from .. import GalSimValueError
+from .. import meta_data
+from ..utilities import LRU_Cache
 
-def getSkyLevel(bandpass, world_pos=None, exptime=None, epoch=2025, date=None):
+
+def _read_bkg_spectra(filename):
+    if not os.path.isfile(filename):
+        raise FileNotFoundError(
+            'Roman sky background data are missing. Run galsim_download_roman to install them.')
+    return dict(np.load(filename))
+
+_read_bkg_spectra = LRU_Cache(_read_bkg_spectra, maxsize=1)
+
+
+def _interpolate_spectrum(axes, spectra, position):
+    # Linear interpolation between the nearest points in each axis.
+    # Zodiacal light has 3 axes: ecliptic (lat, long) plus solar_offset), while diffuse
+    # light has 2: galactic (lat, long). So we write this generically for n axes.
+    right_indices = [min(len(axis)-1, np.searchsorted(axis, value, side='right'))
+                     for axis, value in zip(axes, position)]
+    # result starts as an array with 2-elements along each axis.
+    # Interpolate each in turn to get down to the final spectrum, which is a 1d array.
+    result = spectra[tuple(slice(i-1, i+1) for i in right_indices)]
+    for axis, value, i in zip(axes, position, right_indices):
+        fraction = (value-axis[i-1]) / (axis[i]-axis[i-1])
+        result = (1-fraction)*result[0] + fraction*result[1]
+    return result
+
+
+def getSkyLevel(bandpass, world_pos, exptime=None, epoch=2025, date=None):
     """
-    Get the expected sky level for a Roman ST observation due to zodiacal light for this bandpass
-    and position.
+    Get the expected astronomical sky background for a Roman ST observation.
 
-    This routine requires Bandpass objects that were loaded by galsim.roman.getBandpasses().  That
-    routine will have stored tables containing the sky background as a function of position on the
-    sky for that bandpass.  This routine then interpolates between the values in those tables to
-    arbitrary positions on the sky.
+    The calculation interpolates spectra from the STScI Roman Background Tool. Zodiacal light
+    varies with the pointing and the position of the Sun on the observation date. Galactic
+    emission and the cosmic infrared background depend only on the sky position.
+    This function requires that ``galsim_download_roman`` has been run to download and
+    install the spectra in the GalSim ``share`` directory.
 
-    The numbers that are stored in the Bandpass object ``bandpass`` are background level in units of
-    e-/s/arcsec^2.  Multiplying by the exposure time gives a result in e-/arcsec^2.  The
-    result can either be multiplied by the approximate pixel area to get e-/pix, or the result can
-    be used with wcs.makeSkyImage() to make an image of the sky that properly includes the actual
-    pixel area as a function of position on the detector.
+    The spectrum is integrated through the supplied ``bandpass`` and scaled by
+    ``galsim.roman.collecting_area`` and the exposure time. For Roman bandpasses, the
+    throughput includes detector quantum efficiency, so the result is in e-/arcsec^2.
+    Multiply the result by the pixel area to get e-/pix, or use `BaseWCS.makeSkyImage`
+    to account for the changing pixel area across a distorted detector.
 
-    The source of the tables that are being interpolated is Chris Hirata's publicly-available Roman
-    exposure time calculator (ETC):
-
-        http://www.tapir.caltech.edu/~chirata/web/software/space-etc/
-
-    Using the throughput files loaded into the ``bandpass`` object, the calculation nominally
-    returns photons/s/arcsec^2, but the input bandpasses used internally by the ETC
-    code include the quantum efficiency, to effectively convert to e-/s/arcsec^2.  Note that in
-    general results will depend on the adopted model for zodiacal light, and these are uncertain at
-    the ~10% level. One must also better sample the integration in the zodiacal light calculation
-    to match the output tables used by GalSim here.
-
-    Positions should be specified with the ``world_pos`` keyword, which must be a CelestialCoord
-    object.  If no ``world_pos`` is supplied, then the routine will use a default position that
-    looks sensibly away from the sun.
+    If the requested position is invalid for the given date (because it is pointing too much
+    either toward or away from the Sun), this function will raise a GalSimValueError.
 
     Parameters:
         bandpass:   A Bandpass object.
-        world_pos:  A position, given as a CelestialCoord object.  If None, then the routine
-                    will use an ecliptic longitude of 90 degrees with respect to the sun
-                    position (as a fair compromise between 0 and 180), and an ecliptic latitude
-                    of 30 degrees with respect to the sun position (decently out of the plane
-                    of the Earth-sun orbit). [default: None]
+        world_pos:  The sky position, given as a CelestialCoord object, at which to evaluate
+                    the background spectrum.
         exptime:    Exposure time in seconds.  If None, use the default Roman exposure time.
                     [default: None]
         epoch:      The epoch to be used for estimating the obliquity of the ecliptic when
                     converting ``world_pos`` to ecliptic coordinates.  This keyword is only used
                     if ``date`` is None, otherwise ``date`` is used to determine the ``epoch``.
                     [default: 2025]
-        date:       The date of the observation, provided as a python datetime object.  If None,
-                    then the conversion to ecliptic coordinates assumes the sun is at ecliptic
-                    coordinates of (0,0), as it is at the vernal equinox. [default: None]
+        date:       The date of the observation, provided as a python datetime object. If None,
+                    assume the target's ecliptic longitude is 90 degrees ahead of the Sun's.
+                    [default: None]
 
     Returns:
         the expected sky level in e-/arcsec^2.
     """
+    from . import collecting_area
+    from . import exptime as default_exptime
+
     if exptime is None:
-        from . import exptime
+        exptime = default_exptime
 
-    # Check for cached sky level information for this filter.  If not, raise exception
-    if not hasattr(bandpass, '_sky_level'):
-        raise GalSimValueError("Only bandpasses returned from galsim.roman.getBandpasses() are "
-                               "allowed here!", bandpass)
-
-    # Check for proper type for position, and extract the ecliptic coordinates.
-    if world_pos is None:
-        # Use our defaults for the case of unspecified position.
-        ecliptic_lat = 30.*degrees
-        ecliptic_lon = 90.*degrees
+    if date is None:
+        solar_offset = 90.*degrees
     else:
-        if not isinstance(world_pos, CelestialCoord):
-            raise TypeError("world_pos must be supplied as a CelestialCoord.")
-        if date is not None:
-            epoch = date.year
-        ecliptic_lon, ecliptic_lat = world_pos.ecliptic(epoch=epoch, date=date)
+        epoch = date.year
+        solar_offset, _ = world_pos.ecliptic(epoch=epoch, date=date)
+    longitude, latitude = world_pos.ecliptic(epoch=epoch)
 
-    # Check the position in our table, and make sure to take advantage of the latitude / longitude
-    # symmetries:
-    # The table only includes positive values of latitude, because there is symmetry about zero.  So
-    # we take the absolute value of the input ecliptic latitude.
-    # The table only includes longitude in the range [0, 180] because there is symmetry in that a
-    # negative longitude in the range[-180, 0] should have the same sky level as at the positive
-    # value of longitude (given that the Sun is at 0).
-    ecliptic_lon = ecliptic_lon.wrap()
-    ecliptic_lon = abs(ecliptic_lon.rad)*radians
-    ecliptic_lat = abs(ecliptic_lat.rad)*radians
-    sin_ecliptic_lat = np.sin(ecliptic_lat)
+    filename = os.path.join(meta_data.share_dir, 'roman', 'Roman_sky_spectra.npz')
+    data = _read_bkg_spectra(filename)
+    zodiacal_axes = (data['longitudes'], data['latitudes'], data['solar_offsets'])
+    zodiacal_position = (longitude.deg % 360, latitude.deg, solar_offset.deg)
 
-    # Take the lookup table, and turn negative numbers (indicating failure because of proximity to
-    # sun) to large positive values so that we can identify them as bad after interpolation.
-    max_sky = np.max(bandpass._sky_level)
-    sky_level = bandpass._sky_level.copy()
-    sky_level[sky_level<0] = 1.e6
+    if date is not None:
+        # The data include a map of the valid range of solar_offset as a function of
+        # latitude and longitude. It's not really another "spectrum", but it interpolates
+        # the same way, so we can use the existing _interpolate_spectrum function to get
+        # the allowed range.
+        coverage = _interpolate_spectrum(zodiacal_axes[:2], data['zodiacal_coverage'],
+                                        zodiacal_position[:2])
+        # Different limits for toward vs away from the sun.
+        lower, upper = coverage[0 if solar_offset.deg < 0 else 1]
+        if not lower <= solar_offset.deg <= upper:
+            raise GalSimValueError(
+                "This pointing is invalid on this date. No available zodiacal light spectrum",
+                (world_pos, date))
 
-    # Interpolate in 2d on the table.
-    s = sky_level.reshape(46,42).transpose()
-    xlat = sin_ecliptic_lat*41
-    xlon = abs(ecliptic_lon.wrap() / degrees)/4.
-    ilat = int(xlat)
-    ilon = int(xlon)
-    xlat -= ilat
-    xlon -= ilon
-    sky_val = (s[ilat, ilon] * (1.-xlat)*(1.-xlon) +
-               s[ilat, ilon+1] * (1.-xlat)*xlon +
-               s[ilat+1, ilon] * xlat*(1.-xlon) +
-               s[ilat+1, ilon+1] * xlat*xlon)
+    flux_density = _interpolate_spectrum(zodiacal_axes, data['zodiacal_spectra'], zodiacal_position)
 
-    # If the result is too large, then raise an exception: we should not look at this position!
-    if sky_val > max_sky:
-        raise GalSimValueError("world_pos is too close to sun. Would not observe here.", world_pos)
+    galactic_lon, galactic_lat = world_pos.galactic()
+    galactic_position = (galactic_lon.deg % 360, galactic_lat.deg)
+    diffuse_axes = (data['galactic_longitudes'], data['galactic_latitudes'])
+    diffuse_log_spectrum = _interpolate_spectrum(diffuse_axes, data['diffuse_log_spectra'],
+                                                 galactic_position)
+    # Both spectra taper to zero at the first wavelength.
+    flux_density[1:] += np.exp(diffuse_log_spectrum)
+    sky = SED(LookupTable(data['wavelengths'], flux_density, interpolant='linear'),
+              wave_type='nm', flux_type='fnu')
 
-    # Now, convert to the right units, and return.  (See docstring for explanation.)
-    # Multiply by exposure time.
-    sky_val *= exptime
-
-    # The result is now the sky level in e-/arcsec^2.
-    return sky_val
+    # The flux includes gain, so it is in e-/s/cm^2/arcsec^2
+    # Multiply by area and exptime to get e-/arcsec^2
+    return sky.calculateFlux(bandpass) * collecting_area * exptime
