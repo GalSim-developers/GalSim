@@ -212,6 +212,7 @@ jobs:
                 if git --no-pager diff origin/${{ github.base_ref }}...${{ github.event.after }} --name-only | grep -Fxq 'galsim/download_cosmos.py'; then galsim_download_cosmos -s 23.5 -v1; fi
 
             - name: Run unit tests
+              timeout-minutes: 30
               run: |
                 cd tests
                 coverage run -m pytest -v -o faulthandler_timeout=120
