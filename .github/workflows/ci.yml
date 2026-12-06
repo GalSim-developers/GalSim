@@ -214,7 +214,7 @@ jobs:
             - name: Run unit tests
               run: |
                 cd tests
-                coverage run -m pytest -v
+                coverage run -m pytest -v -o faulthandler_timeout=120
                 pytest -v run_examples.py
                 cd ..  # N.B. This seems to happen automatically if omitted.
                        # Less confusing to include it explicitly.
