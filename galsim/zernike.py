@@ -115,7 +115,8 @@ def _zern_coef_array(n, m, obscuration, shape):
     return out
 
 
-def __noll_coef_array(jmax, obscuration):
+@LRU_Cache
+def _noll_coef_array(jmax, obscuration):
     """Assemble coefficient array for evaluating Zernike (n, m) as the real part of a
     bivariate polynomial in abs(rho)^2 and rho, where rho is a complex array indicating position on
     a unit disc.
@@ -137,10 +138,10 @@ def __noll_coef_array(jmax, obscuration):
         coef = _zern_coef_array(n,m,obscuration,shape[0:2])
         out[:,:,j-1] = coef
     return out
-_noll_coef_array = LRU_Cache(__noll_coef_array)
 
 
-def __xy_contribution(rho2_power, rho_power):
+@LRU_Cache
+def _xy_contribution(rho2_power, rho_power):
     """Convert (rho, |rho|^2) bivariate polynomial coefficients to (x, y) bivariate polynomial
     coefficients.
     """
@@ -184,7 +185,6 @@ def __xy_contribution(rho2_power, rho_power):
         out[i+1, j] += val
         out[i, j+1] += 1j*val
     return out
-_xy_contribution = LRU_Cache(__xy_contribution)
 
 
 def _rrsq_to_xy(coefs, shape):
@@ -239,7 +239,8 @@ def _xycoef_grady(coefs, shape):
     return grady
 
 
-def __noll_coef_array_xy(jmax, obscuration):
+@LRU_Cache
+def _noll_coef_array_xy(jmax, obscuration):
     """Assemble coefficient array for evaluating Zernike (n, m) as a bivariate polynomial in
     x and y.
 
@@ -263,10 +264,10 @@ def __noll_coef_array_xy(jmax, obscuration):
     for j in range(1, jmax+1):
         out[:,:,j-1] = _rrsq_to_xy(nca[:,:,j-1], shape=shape[0:2])
     return out
-_noll_coef_array_xy = LRU_Cache(__noll_coef_array_xy)
 
 
-def __noll_coef_array_xy_gradx(jmax, obscuration):
+@LRU_Cache
+def _noll_coef_array_xy_gradx(jmax, obscuration):
     """Assemble coefficient array for evaluating the x-derivative of Zernike (n, m) as a bivariate
     polynomial in x and y.
 
@@ -286,10 +287,10 @@ def __noll_coef_array_xy_gradx(jmax, obscuration):
     for j in range(1, jmax+1):
         out[:,:,j-1] = _xycoef_gradx(_rrsq_to_xy(nca[:,:,j-1], shape=shape[0:2]), shape=shape[0:2])
     return out[:-1, :-1, :]
-_noll_coef_array_xy_gradx = LRU_Cache(__noll_coef_array_xy_gradx)
 
 
-def __noll_coef_array_xy_grady(jmax, obscuration):
+@LRU_Cache
+def _noll_coef_array_xy_grady(jmax, obscuration):
     """Assemble coefficient array for evaluating the y-derivative of Zernike (n, m) as a bivariate
     polynomial in x and y.
 
@@ -309,10 +310,10 @@ def __noll_coef_array_xy_grady(jmax, obscuration):
     for j in range(1, jmax+1):
         out[:,:,j-1] = _xycoef_grady(_rrsq_to_xy(nca[:,:,j-1], shape=shape[0:2]), shape=shape[0:2])
     return out[:-1, :-1, :]
-_noll_coef_array_xy_grady = LRU_Cache(__noll_coef_array_xy_grady)
 
 
-def __noll_coef_array_gradx(j, obscuration):
+@LRU_Cache
+def _noll_coef_array_gradx(j, obscuration):
     if j == 1:
         return np.zeros((1,1), dtype=np.float64)
     n, _ = noll_to_zern(j)
@@ -325,10 +326,10 @@ def __noll_coef_array_gradx(j, obscuration):
         _noll_coef_array_xy_gradx(j, obscuration).reshape(-1, j),
         rcond=-1.
     )[0]
-_noll_coef_array_gradx = LRU_Cache(__noll_coef_array_gradx)
 
 
-def __noll_coef_array_grady(j, obscuration):
+@LRU_Cache
+def _noll_coef_array_grady(j, obscuration):
     if j == 1:
         return np.zeros((1,1), dtype=np.float64)
     n, _ = noll_to_zern(j)
@@ -341,7 +342,6 @@ def __noll_coef_array_grady(j, obscuration):
         _noll_coef_array_xy_grady(j, obscuration).reshape(-1, j),
         rcond=-1.
     )[0]
-_noll_coef_array_grady = LRU_Cache(__noll_coef_array_grady)
 
 
 # Following 3 functions from
@@ -350,18 +350,19 @@ _noll_coef_array_grady = LRU_Cache(__noll_coef_array_grady)
 # Mahajan (1981) JOSA Vol. 71, No. 1.
 
 # Mahajan's h-function normalization for annular Zernike coefficients.
-def __h(m, j, eps):
+@LRU_Cache
+def _h(m, j, eps):
     if m == 0:  # Equation (A5)
         return (1-eps**2)/(2*(2*j+1))
     else:  # Equation (A14)
         num = -(2*(2*j+2*m-1)) * _Q(m-1, j+1, eps)[0]
         den = (j+m)*(1-eps**2) * _Q(m-1, j, eps)[0]
         return num/den * _h(m-1, j, eps)
-_h = LRU_Cache(__h)
 
 
 # Mahajan's Q-function for annular Zernikes.
-def __Q(m, j, eps):
+@LRU_Cache
+def _Q(m, j, eps):
     if m == 0:  # Equation (A4)
         return _annular_zern_rho_coefs(2*j, 0, eps)[::2]
     else:  # Equation (A13)
@@ -373,10 +374,10 @@ def __Q(m, j, eps):
             qq = qq*qq[0]  # Don't use *= here since it modifies the cache!
             summation[:i+1] += qq/_h(m-1, i, eps)
         return summation * num / den
-_Q = LRU_Cache(__Q)
 
 
-def __annular_zern_rho_coefs(n, m, eps):
+@LRU_Cache
+def _annular_zern_rho_coefs(n, m, eps):
     """Compute coefficients of radial part of annular Zernike (n, m), with fractional linear
     obscuration eps.
     """
@@ -401,7 +402,6 @@ def __annular_zern_rho_coefs(n, m, eps):
         norm = np.sqrt((1-eps**2)/(2*(2*j+m+1) * _h(m,j,eps)))
         out[m::2] = norm * _Q(m, j, eps)
     return out
-_annular_zern_rho_coefs = LRU_Cache(__annular_zern_rho_coefs)
 
 
 def describe_zernike(j):
