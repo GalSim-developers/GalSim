@@ -106,9 +106,10 @@ class SEDBuilder:
         raise NotImplementedError("The %s class has not overridden buildSED"%self.__class__)
 
 
-def _read_sed_file(file_name, wave_type, flux_type):
+@LRU_Cache
+def read_sed_file(file_name, wave_type, flux_type):
     return SED(file_name, wave_type, flux_type)
-read_sed_file = LRU_Cache(_read_sed_file)
+
 
 class FileSEDBuilder(SEDBuilder):
     """A class for loading an SED from a file
