@@ -162,7 +162,7 @@ def test_draw_add_commutativity():
     chromatic_kimage = galsim.ImageCD(stamp_size, stamp_size, scale=pixel_scale)
     # use chromatic parent class to draw without ChromaticConvolution acceleration...
     t4 = time.time()
-    integrator = galsim.integ.ContinuousIntegrator(galsim.integ.midptRule, N=N, use_endpoints=False)
+    integrator = galsim.integ.UniformIntegrator(galsim.integ.midptRule, N=N, use_endpoints=False)
     # NB. You cannot use ChromaticObject.drawImage() here, since it will automatically farm out to
     #     the ChromaticConvolution version of drawImage rather than respecting the
     #     ChromaticObject specification.  Using super() doesn't seem to work either.  So I just
@@ -200,10 +200,10 @@ def test_draw_add_commutativity():
     np.testing.assert_array_almost_equal(chromatic_kimage.array/kpeak, GS_kimage.array/kpeak, 6)
 
     # Check error handling of too few sample points
-    integrator = galsim.integ.ContinuousIntegrator(galsim.integ.midptRule, N=1, use_endpoints=False)
+    integrator = galsim.integ.UniformIntegrator(galsim.integ.midptRule, N=1, use_endpoints=False)
     with assert_raises(ValueError):
         chromatic_final.drawImage(bandpass, integrator=integrator)
-    integrator = galsim.integ.ContinuousIntegrator(galsim.integ.trapzRule, N=1, use_endpoints=False)
+    integrator = galsim.integ.UniformIntegrator(galsim.integ.trapzRule, N=1, use_endpoints=False)
     with assert_raises(ValueError):
         chromatic_final.drawImage(bandpass, integrator=integrator)
 
@@ -1486,7 +1486,7 @@ def test_analytic_integrator():
 
     # try making the SED sampled
     band2 = band1
-    N = 250 # default N for ContinuousIntegrator
+    N = 250 # default N for UniformIntegrator
     h = (band2.red_limit*1.0 - band2.blue_limit)/N
     x = [band2.blue_limit + h * i for i in range(N+1)]
     # make a sampled SED
@@ -1916,10 +1916,10 @@ def test_interpolated_ChromaticObject():
         kim_interp.array, kim_exact.array, rtol=0, atol=1e-4*kim_exact.array.real.max(),
         err_msg='Interpolated ChromaticObject results differ for exact vs. interpolated (trapz)')
 
-    # Can also use a ContinuousIntegrator if you want rather than a SampleIntegrator with
+    # Can also use a UniformIntegrator if you want rather than a SampleIntegrator with
     # one of the above rules. (Sample is implicit when using the names as above.)
     source = interp_psf * bulge_SED
-    integrator = galsim.integ.ContinuousIntegrator(galsim.integ.quadRule, N=4)
+    integrator = galsim.integ.UniformIntegrator(galsim.integ.quadRule, N=4)
     drawn = source.drawImage(bandpass, image=im_exact.copy(), integrator=integrator)
     reference = galsim.ChromaticObject.drawImage(
         source, bandpass, image=im_exact.copy(), integrator=integrator)

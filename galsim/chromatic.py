@@ -533,17 +533,17 @@ class ChromaticObject:
 
         If lengths of both are zero, which may happen if both the bandpass throughput and the SED
         associated with ``self`` are analytic python functions for example, then
-        `galsim.integ.ContinuousIntegrator` will be used instead.  This latter case by default will
+        `galsim.integ.UniformIntegrator` will be used instead.  This latter case by default will
         evaluate the integrand at 250 equally-spaced wavelengths between ``bandpass.blue_limit``
         and ``bandpass.red_limit``.
 
         By default, the above two integrators will use the ``rule`` `galsim.integ.quadRule`
         for integration.  The midpoint rule for integration can be specified instead by passing an
         integrator that has been initialized with the ``rule`` set to `galsim.integ.midptRule`.
-        When creating a `ContinuousIntegrator`, the number of samples ``N`` is also an argument.
+        When creating a `UniformIntegrator`, the number of intervals ``N`` is also an argument.
         For example::
 
-            >>> integrator = galsim.integ.ContinuousIntegrator(rule=galsim.integ.midptRule, N=100)
+            >>> integrator = galsim.integ.UniformIntegrator(rule=galsim.integ.midptRule, N=100)
             >>> image = chromatic_obj.drawImage(bandpass, integrator=integrator)
 
         You can also choose to use Gauss-Legendre integration with a fixed number of nodes
@@ -555,11 +555,11 @@ class ChromaticObject:
         You can also use a shorthand name for the above integrators by passing a string:
 
         ``'midpoint'``
-            Either SampleIntegrator or ContinuousIntegrator with `midptRule`.
+            Either SampleIntegrator or UniformIntegrator with `midptRule`.
         ``'trapezoidal'``
-            Either SampleIntegrator or ContinuousIntegrator with `trapzRule`.
+            Either SampleIntegrator or UniformIntegrator with `trapzRule`.
         ``'quadratic'``
-            Either SampleIntegrator or ContinuousIntegrator with `quadRule`.
+            Either SampleIntegrator or UniformIntegrator with `quadRule`.
         ``'gausslegendreN'``
             GaussLegendreIntegrator with N nodes.
 
