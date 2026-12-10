@@ -19,7 +19,7 @@
 import numpy as np
 
 from . import _galsim
-from .errors import GalSimError, GalSimValueError, convert_cpp_errors
+from .errors import GalSimError, GalSimIncompatibleValuesError, GalSimValueError, convert_cpp_errors
 from ._utilities import LRU_Cache
 
 
@@ -229,79 +229,81 @@ trapzRule = TrapzRule()  #: For convenience, an instance of `TrapzRule`
 quadRule = QuadRule()    #: For convenience, an instance of `QuadRule`
 
 
-class ImageIntegrator:
-    """A base class for integrators used by `ChromaticObject` to integrate the drawn images
-    over wavelengthh using a `Bandpass` as a weight function.
-    """
-    def __init__(self):
-        raise NotImplementedError("Must instantiate subclass of ImageIntegrator")
-    # subclasses must define
-    # 1) a method `.calculateWaves(bandpass)` which will return the wavelengths at which to
-    #    evaluate the integrand
-    # 2) an function attribute `.rule` which takes an integrand function as its first
-    #    argument, and a list of evaluation wavelengths as its second argument, and returns
-    #    an approximation to the integral.  (E.g., the function midptRule above)
+class ChromaticIntegrator:
+    """Provide a wavelength quadrature rule for chromatic drawing.
 
-    def __call__(self, evaluateAtWavelength, bandpass, image, drawImageKwargs, doK=False):
-        """
+    Subclasses implement `getQuadrature` to specify wavelengths and weights.
+    """
+    def getQuadrature(self, obj, bandpass, *, sed=None):
+        """Return quadrature wavelengths and weights for the monochromatic profiles.
+
+        The weights include the bandpass throughput. The monochromatic profiles already include
+        the object's spectrum.
+
         Parameters:
-            evaluateAtWavelength:   Function that returns a monochromatic surface brightness
-                                    profile as a function of wavelength.
-            bandpass:               `Bandpass` object representing the filter being imaged through.
-            image:                  `Image` used to set size and scale of output
-            drawImageKwargs:        dict with other kwargs to send to `ChromaticObject.drawImage`
-                                    function.
-            doK:                    Integrate up results of `ChromaticObject.drawKImage` instead of
-                                    results of `ChromaticObject.drawImage`.  [default: False]
+            obj:        The chromatic object to integrate.
+            bandpass:   The `Bandpass` through which to integrate the object.
+            sed:        An optional `SED`, which may be used for knot selection. [default: None]
 
         Returns:
-            the result of integral as an `Image`
+            Two arrays giving the wavelengths in nanometers and their corresponding weights.
         """
-        waves = self.calculateWaves(bandpass)
-        self.last_n_eval = len(waves)
-        drawImageKwargs.pop('add_to_image', None) # Make sure add_to_image isn't in kwargs
-
-        def integrand(w):
-            prof = evaluateAtWavelength(w)
-            if not doK:
-                return prof.drawImage(image=image.copy(), **drawImageKwargs)
-            else:
-                return prof.drawKImage(image=image.copy(), **drawImageKwargs)
-        return self.rule(integrand, waves, bandpass)
+        raise NotImplementedError("Subclass must implement getQuadrature")
 
 
-class SampleIntegrator(ImageIntegrator):
+class SampleIntegrator(ChromaticIntegrator):
     """Create a chromatic surface brightness profile integrator, which will integrate over
     wavelength using a `Bandpass` as a weight function.
 
-    This integrator will evaluate the integrand only at the wavelengths in ``bandpass.wave_list``.
-    See ContinuousIntegrator for an integrator that evaluates the integrand at a given number of
-    points equally spaced apart.
+    This integrator evaluates the integrand on the combined wavelength grid of the object and
+    bandpass.
 
     Parameters:
-        rule:       Which integration rule to apply to the wavelength and monochromatic surface
-                    brightness samples.  Options include:
+        rule:   Which integration rule to apply to the wavelength and monochromatic surface
+                brightness samples.  Options include:
 
-                    - galsim.integ.midptRule: Use the midpoint integration rule
-                    - galsim.integ.trapzRule: Use the trapezoidal integration rule
-                    - galsim.integ.quadRule: Use the quadratic integration rule
+                - galsim.integ.midptRule: Use the midpoint integration rule
+                - galsim.integ.trapzRule: Use the trapezoidal integration rule
+                - galsim.integ.quadRule: Use the quadratic integration rule
 
     """
     def __init__(self, rule):
         self.rule = rule
 
-    def calculateWaves(self, bandpass):
-        return bandpass.wave_list
+    def getQuadrature(self, obj, bandpass, *, sed=None):
+        """Return the combined wavelength grid and its integration weights.
+
+        The grid combines wavelength knots within the shared wavelength limits, including
+        both endpoints. At least two wavelengths are required.
+        The configured integration rule includes the bandpass throughput in the weights.
+
+        Parameters:
+            obj:        The chromatic object supplying wavelength knots.
+            bandpass:   The `Bandpass` supplying throughput, wavelength limits, and any knots.
+            sed:        An optional `SED`, which may be used for knot selection. If it is an
+                        `SED`, its wavelength knots and limits also contribute to the grid.
+                        [default: None]
+        """
+        from .sed import SED
+        from .utilities import combine_wave_list
+
+        wave_objs = [obj, bandpass]
+        if isinstance(sed, SED):
+            wave_objs.append(sed)
+        wave_list, _, _ = combine_wave_list(wave_objs)
+        if len(wave_list) < 2:
+            raise GalSimIncompatibleValuesError(
+                "Cannot use SampleIntegrator when Bandpass and SED are both analytic.",
+                integrator=self, bandpass=bandpass, sed=obj.sed)
+        return wave_list, self.rule.calculateWeights(wave_list, bandpass)
 
 
-class ContinuousIntegrator(ImageIntegrator):
+class ContinuousIntegrator(ChromaticIntegrator):
     """Create a chromatic surface brightness profile integrator, which will integrate over
     wavelength using a `Bandpass` as a weight function.
 
-    This integrator will evaluate the integrand at a given number ``N`` of equally spaced
-    wavelengths over the interval defined by bandpass.blue_limit and bandpass.red_limit.  See
-    SampleIntegrator for an integrator that only evaluates the integrand at the predefined set of
-    wavelengths in ``bandpass.wave_list``.
+    This integrator divides the bandpass wavelength range into ``N`` equal intervals.
+    See `SampleIntegrator` for integration on a grid of tabulated wavelengths.
 
     Parameters:
         rule:           Which integration rule to apply to the wavelength and monochromatic
@@ -311,8 +313,7 @@ class ContinuousIntegrator(ImageIntegrator):
                         - galsim.integ.trapzRule: Use the trapezoidal integration rule
                         - galsim.integ.quadRule: Use the quadratic integration rule
 
-        N:              Number of equally-wavelength-spaced monochromatic surface brightness
-                        samples to evaluate. [default: 250]
+        N:              Number of equal wavelength intervals. [default: 250]
         use_endpoints:  Whether to sample the endpoints ``bandpass.blue_limit`` and
                         ``bandpass.red_limit``.  This should probably be True for a rule like
                         numpy.trapz, which explicitly samples the integration limits.  For a
@@ -323,15 +324,65 @@ class ContinuousIntegrator(ImageIntegrator):
     """
     def __init__(self, rule, N=250, use_endpoints=True):
         self.rule = rule
-        self.N = N
+        self.N = int(N)
         self.use_endpoints = use_endpoints
 
-    def calculateWaves(self, bandpass):
+    def getQuadrature(self, obj, bandpass, *, sed=None):
+        """Return equally spaced wavelengths and their integration weights.
+
+        Divide the bandpass into ``N`` equal intervals. With ``use_endpoints=True``, return
+        the ``N+1`` interval endpoints. Otherwise, return the ``N`` interval midpoints.
+        The configured integration rule includes the bandpass throughput in the weights.
+
+        Parameters:
+            obj:        The chromatic object to integrate. Unused by this rule.
+            bandpass:   The `Bandpass` supplying the wavelength limits and throughput.
+            sed:        An optional `SED`. Unused by this integrator. [default: None]
+        """
         h = (bandpass.red_limit*1.0 - bandpass.blue_limit)/self.N
         if self.use_endpoints:
-            return [bandpass.blue_limit + h * i for i in range(self.N+1)]
+            waves = bandpass.blue_limit + h * np.arange(self.N + 1)
         else:
-            return [bandpass.blue_limit + h * (i+0.5) for i in range(self.N)]
+            waves = bandpass.blue_limit + h * (np.arange(self.N) + 0.5)
+        return waves, self.rule.calculateWeights(waves, bandpass)
+
+
+_INTEGRATION_RULES = {
+    'trapezoidal': trapzRule,
+    'midpoint': midptRule,
+    'quadratic': quadRule,
+}
+
+def resolve_integrator(integrator, obj, bandpass):
+    """Resolve a chromatic integrator or a named integration rule to a concrete integrator.
+
+    The rule names ``'quadratic'``, ``'trapezoidal'``, and ``'midpoint'`` select a
+    `SampleIntegrator` when either the object or bandpass supplies wavelength samples within
+    the band, or a `ContinuousIntegrator` otherwise.
+
+    Parameters:
+        integrator:     An existing `ChromaticIntegrator` or one of the rule names above.
+        obj:            The chromatic object whose wavelengths are to be integrated.
+        bandpass:       The bandpass through which to integrate the object.
+
+    Returns:
+        A `ChromaticIntegrator`. An integrator supplied directly is returned as given.
+    """
+    from .utilities import combine_wave_list
+
+    if isinstance(integrator, str):
+        if integrator not in _INTEGRATION_RULES:
+            raise GalSimValueError("Unrecognized integration rule", integrator,
+                                   tuple(_INTEGRATION_RULES))
+        rule = _INTEGRATION_RULES[integrator]
+        wave_list, _, _ = combine_wave_list(obj, bandpass)
+        if len(wave_list) > 0:
+            return SampleIntegrator(rule)
+        else:
+            return ContinuousIntegrator(rule)
+    if not isinstance(integrator, ChromaticIntegrator):
+        raise TypeError("Invalid type passed in for integrator!")
+    return integrator
 
 
 _leggauss = LRU_Cache(np.polynomial.legendre.leggauss)
