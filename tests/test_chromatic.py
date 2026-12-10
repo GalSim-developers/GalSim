@@ -3687,5 +3687,71 @@ def test_save_photons():
         assert np.allclose(np.sum(image.photons.flux), flux, rtol=0.1)
 
 
+@timer
+def test_gauss_legendre_integrator():
+    """Test the Gauss–Legendre integrator
+    """
+    from math import erf
+
+    # The Gauss-Legendre integrator does particularly well with fairly smooth chromatic
+    # variation with smooth sed and bandpass.
+    # Here we use a Gaussian that shifts its centroid as a function of lambda.
+    # This is similar to what DCR does, but here the shift is linear in wave so the
+    # true image can be computed analytically.
+    # Use a flat sed and bandpass, so the weight is uniform across the shift.
+    bandpass = galsim.Bandpass('0.75', 'nm', blue_limit=400.0, red_limit=800.0)
+    sed = galsim.SED('1', 'nm', 'fphotons')
+    sigma = 0.5
+    half_shift = 0.3
+    obj = (galsim.Gaussian(sigma=sigma) * sed).shift(
+            dx=lambda wave: half_shift * (wave - 600.0) / 200.0, dy=0.0)
+
+    # Calculate the true image analytically.
+    # Along x, average the Gaussian by integrating from x - half_shift to x + half_shift
+    # and dividing by the segment length. Along y, the Gaussian is unchanged.
+    size = 25
+    scale = 0.25
+    coordinates = (np.arange(size) - size // 2) * scale
+    lower = (coordinates - half_shift) / (np.sqrt(2) * sigma)
+    upper = (coordinates + half_shift) / (np.sqrt(2) * sigma)
+    x_integral = 0.5 * np.array([erf(hi) - erf(lo) for lo, hi in zip(lower, upper)])
+    x_density = x_integral / (2 * half_shift)
+    y_density = np.exp(-0.5 * (coordinates / sigma)**2) / (np.sqrt(2 * np.pi) * sigma)
+    expected_flux = 0.75 * (800.0 - 400.0)
+    reference = expected_flux * np.outer(y_density, x_density)
+
+    # Draw with the GaussLegendre integrator with 8 nodes, which is enough to get
+    # essentially the exactly correct result in this case.
+    rule = galsim.integ.GaussLegendreIntegrator(8)
+    image = obj.drawImage(bandpass, integrator=rule, nx=size, ny=size, scale=scale,
+                          method='sb', dtype=np.float64)
+    np.testing.assert_allclose(image.array, reference, atol=1.e-12, rtol=0)
+
+    # This rule can also be selected by string.
+    image = obj.drawImage(bandpass, integrator='gausslegendre8', nx=size, ny=size, scale=scale,
+                          method='sb', dtype=np.float64)
+    np.testing.assert_allclose(image.array, reference, atol=1.e-12, rtol=0)
+
+    # The Fourier space image is also doable analytically.
+    # The uniform line segment contributes a sinc along kx to the Gaussian transform.
+    dk = 0.5
+    k_coordinates = (np.arange(size) - size // 2) * dk
+    gaussian_transform = np.exp(-0.5 * (sigma * k_coordinates)**2)
+    shift_transform = np.sinc(half_shift * k_coordinates / np.pi)
+    k_reference = expected_flux * np.outer(gaussian_transform, gaussian_transform * shift_transform)
+    kimage = obj.drawKImage(bandpass, integrator='gausslegendre8', nx=size, ny=size, scale=dk)
+    np.testing.assert_allclose(kimage.array, k_reference, atol=1.e-12, rtol=0)
+
+    # The number of nodes is required to be positive.
+    assert_raises(galsim.GalSimValueError, galsim.integ.GaussLegendreIntegrator, 0)
+    assert_raises(galsim.GalSimValueError, galsim.integ.GaussLegendreIntegrator, -5)
+
+    # N=1 is allowed, but probably not super useful. It's equivalent to a midpoint rule.
+    # In this case, that's the unshifted Gaussian.
+    midpoint_reference = expected_flux * np.outer(y_density, y_density)
+    obj.drawImage(bandpass, image=image, integrator='gausslegendre1', method='sb')
+    np.testing.assert_allclose(image.array, midpoint_reference, atol=1.e-12, rtol=0)
+
+
 if __name__ == "__main__":
     runtests(__file__)

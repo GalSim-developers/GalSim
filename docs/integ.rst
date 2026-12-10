@@ -36,3 +36,7 @@ Integration
     :members:
     :show-inheritance:
 
+.. autoclass:: galsim.integ.GaussLegendreIntegrator
+    :members:
+    :show-inheritance:
+

@@ -16,6 +16,8 @@
 #    and/or other materials provided with the distribution.
 #
 
+import re
+
 import numpy as np
 
 from . import _galsim
@@ -252,11 +254,10 @@ class ChromaticIntegrator:
 
 
 class SampleIntegrator(ChromaticIntegrator):
-    """Create a chromatic surface brightness profile integrator, which will integrate over
-    wavelength using a `Bandpass` as a weight function.
+    """Integrate using wavelength samples from the bandpass and sed as integration nodes.
 
-    This integrator evaluates the integrand on the combined wavelength grid of the object and
-    bandpass.
+    This rule can be selected in chromatic draw commands using e.g. ``integrator='midpoint'``
+    if either the SED or bandpass is sampled at specific wavelengths.
 
     Parameters:
         rule:   Which integration rule to apply to the wavelength and monochromatic surface
@@ -272,10 +273,6 @@ class SampleIntegrator(ChromaticIntegrator):
 
     def getQuadrature(self, obj, bandpass, *, sed=None):
         """Return the combined wavelength grid and its integration weights.
-
-        The grid combines wavelength knots within the shared wavelength limits, including
-        both endpoints. At least two wavelengths are required.
-        The configured integration rule includes the bandpass throughput in the weights.
 
         Parameters:
             obj:        The chromatic object supplying wavelength knots.
@@ -299,11 +296,11 @@ class SampleIntegrator(ChromaticIntegrator):
 
 
 class ContinuousIntegrator(ChromaticIntegrator):
-    """Create a chromatic surface brightness profile integrator, which will integrate over
-    wavelength using a `Bandpass` as a weight function.
+    """Integrate using wavelength samples divided uniformly across the bandpass.
 
-    This integrator divides the bandpass wavelength range into ``N`` equal intervals.
-    See `SampleIntegrator` for integration on a grid of tabulated wavelengths.
+    This rule can be selected in chromatic draw commands using e.g. ``integrator='midpoint'``
+    if the SED and bandpass are continuous functions, rather than sampled at specific
+    wavelengths.
 
     Parameters:
         rule:           Which integration rule to apply to the wavelength and monochromatic
@@ -330,10 +327,6 @@ class ContinuousIntegrator(ChromaticIntegrator):
     def getQuadrature(self, obj, bandpass, *, sed=None):
         """Return equally spaced wavelengths and their integration weights.
 
-        Divide the bandpass into ``N`` equal intervals. With ``use_endpoints=True``, return
-        the ``N+1`` interval endpoints. Otherwise, return the ``N`` interval midpoints.
-        The configured integration rule includes the bandpass throughput in the weights.
-
         Parameters:
             obj:        The chromatic object to integrate. Unused by this rule.
             bandpass:   The `Bandpass` supplying the wavelength limits and throughput.
@@ -345,6 +338,34 @@ class ContinuousIntegrator(ChromaticIntegrator):
         else:
             waves = bandpass.blue_limit + h * (np.arange(self.N) + 0.5)
         return waves, self.rule.calculateWeights(waves, bandpass)
+
+
+class GaussLegendreIntegrator(ChromaticIntegrator):
+    """Integrate using Gauss–Legendre integration using a specified number of nodes.
+
+    This rule can be selected in chromatic draw commands using e.g.
+    ``integrator='gausslegendre8'``, which uses this with N=8.
+
+    Parameters:
+        N: Number of wavelength nodes to use when evaluating the integral.
+    """
+    def __init__(self, N):
+        self.N = int(N)
+        if self.N < 1:
+            raise GalSimValueError("N must be positive", N)
+
+    def getQuadrature(self, obj, bandpass, *, sed=None):
+        """Return N Gauss–Legendre nodes and weights.
+
+        Parameters:
+            obj:        The chromatic object to integrate. Unused by this rule.
+            bandpass:   The `Bandpass` supplying the wavelength limits and throughput.
+            sed:        An optional `SED`. Unused by this integrator. [default: None]
+        """
+        nodes, weights = _leggauss(self.N)
+        half_width = 0.5 * (bandpass.red_limit - bandpass.blue_limit)
+        waves = bandpass.blue_limit + half_width * (1 + nodes)
+        return waves, half_width * weights * bandpass(waves)
 
 
 _INTEGRATION_RULES = {
@@ -360,6 +381,9 @@ def resolve_integrator(integrator, obj, bandpass):
     `SampleIntegrator` when either the object or bandpass supplies wavelength samples within
     the band, or a `ContinuousIntegrator` otherwise.
 
+    A name such as ``'gausslegendre8'`` selects a `GaussLegendreIntegrator` with N specified
+    by the suffix.
+
     Parameters:
         integrator:     An existing `ChromaticIntegrator` or one of the rule names above.
         obj:            The chromatic object whose wavelengths are to be integrated.
@@ -371,15 +395,23 @@ def resolve_integrator(integrator, obj, bandpass):
     from .utilities import combine_wave_list
 
     if isinstance(integrator, str):
-        if integrator not in _INTEGRATION_RULES:
-            raise GalSimValueError("Unrecognized integration rule", integrator,
-                                   tuple(_INTEGRATION_RULES))
-        rule = _INTEGRATION_RULES[integrator]
-        wave_list, _, _ = combine_wave_list(obj, bandpass)
-        if len(wave_list) > 0:
-            return SampleIntegrator(rule)
-        else:
-            return ContinuousIntegrator(rule)
+        # Sample or Continuous:
+        if integrator in _INTEGRATION_RULES:
+            rule = _INTEGRATION_RULES[integrator]
+            wave_list, _, _ = combine_wave_list(obj, bandpass)
+            if len(wave_list) > 0:
+                return SampleIntegrator(rule)
+            else:
+                return ContinuousIntegrator(rule)
+
+        # GaussLegendre:
+        match = re.fullmatch(r'gausslegendre([0-9]+)', integrator)
+        if match:
+            return GaussLegendreIntegrator(int(match.group(1)))
+
+        # Other strings are invalid.
+        raise GalSimValueError("Unrecognized integration rule", integrator,
+                               (*_INTEGRATION_RULES, 'gausslegendre<N>'))
     if not isinstance(integrator, ChromaticIntegrator):
         raise TypeError("Invalid type passed in for integrator!")
     return integrator
