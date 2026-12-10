@@ -295,7 +295,7 @@ class SampleIntegrator(ChromaticIntegrator):
         return wave_list, self.rule.calculateWeights(wave_list, bandpass)
 
 
-class ContinuousIntegrator(ChromaticIntegrator):
+class UniformIntegrator(ChromaticIntegrator):
     """Integrate using wavelength samples divided uniformly across the bandpass.
 
     This rule can be selected in chromatic draw commands using e.g. ``integrator='midpoint'``
@@ -340,6 +340,19 @@ class ContinuousIntegrator(ChromaticIntegrator):
         return waves, self.rule.calculateWeights(waves, bandpass)
 
 
+class ContinuousIntegrator(UniformIntegrator):
+    """The former name for `UniformIntegrator`.
+
+    .. deprecated:: 2.9
+        Use `UniformIntegrator`.
+    """
+    def __init__(self, rule, N=250, use_endpoints=True):
+        from .deprecated import depr
+
+        depr('galsim.integ.ContinuousIntegrator', 2.9, 'galsim.integ.UniformIntegrator')
+        super().__init__(rule, N=N, use_endpoints=use_endpoints)
+
+
 class GaussLegendreIntegrator(ChromaticIntegrator):
     """Integrate using Gauss–Legendre integration using a specified number of nodes.
 
@@ -379,7 +392,7 @@ def resolve_integrator(integrator, obj, bandpass):
 
     The rule names ``'quadratic'``, ``'trapezoidal'``, and ``'midpoint'`` select a
     `SampleIntegrator` when either the object or bandpass supplies wavelength samples within
-    the band, or a `ContinuousIntegrator` otherwise.
+    the band, or a `UniformIntegrator` otherwise.
 
     A name such as ``'gausslegendre8'`` selects a `GaussLegendreIntegrator` with N specified
     by the suffix.
@@ -395,14 +408,14 @@ def resolve_integrator(integrator, obj, bandpass):
     from .utilities import combine_wave_list
 
     if isinstance(integrator, str):
-        # Sample or Continuous:
+        # Sample or Uniform:
         if integrator in _INTEGRATION_RULES:
             rule = _INTEGRATION_RULES[integrator]
             wave_list, _, _ = combine_wave_list(obj, bandpass)
             if len(wave_list) > 0:
                 return SampleIntegrator(rule)
             else:
-                return ContinuousIntegrator(rule)
+                return UniformIntegrator(rule)
 
         # GaussLegendre:
         match = re.fullmatch(r'gausslegendre([0-9]+)', integrator)

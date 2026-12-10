@@ -32,7 +32,7 @@ Integration
     :members:
     :show-inheritance:
 
-.. autoclass:: galsim.integ.ContinuousIntegrator
+.. autoclass:: galsim.integ.UniformIntegrator
     :members:
     :show-inheritance:
 
