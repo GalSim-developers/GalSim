@@ -1560,6 +1560,13 @@ def test_types():
             np.testing.assert_almost_equal(im.array, round_cast(ref_im.array, dt) * 2, 6,
                                            "wrong array when adding to image with dt=%s"%dt)
 
+    # Adding a real-space draw to an ImageD preserves double precision.
+    obj = galsim.Gaussian(sigma=0.5, flux=2.0)
+    reference = obj.drawImage(method='no_pixel', dtype=np.float64)
+    image = reference.copy()
+    obj.drawImage(image=image, method='no_pixel', add_to_image=True)
+    np.testing.assert_allclose(image.array, 2 * reference.array, atol=1.e-14, rtol=0)
+
 @timer
 def test_direct_scale():
     """Test the explicit functions with scale != 1
