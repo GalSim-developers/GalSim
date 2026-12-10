@@ -489,7 +489,21 @@ def test_trapz_basic():
         check_dep(galsim.integ.trapz, func, 0.1, 1, points=2.3)
 
 @timer
-def test_continuous_integrator_deprecation():
+def test_image_integrator():
+    """Check the deprecated base class import and its use in type checks.
+    """
+    # Importing the former base class name emits the standard deprecation warning.
+    with assert_warns(galsim.GalSimDeprecationWarning):
+        from galsim.integ import ImageIntegrator
+
+    # The former name recognizes the built-in chromatic integrators.
+    assert isinstance(galsim.integ.SampleIntegrator(galsim.integ.quadRule), ImageIntegrator)
+    assert isinstance(galsim.integ.UniformIntegrator(galsim.integ.quadRule), ImageIntegrator)
+    assert isinstance(galsim.integ.GaussLegendreIntegrator(4), ImageIntegrator)
+
+
+@timer
+def test_continuous_integrator():
     """Check that the former uniform integrator name warns and still works for drawing.
     """
     # The deprecated name uses the same rule and grid as UniformIntegrator.
