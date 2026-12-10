@@ -514,3 +514,12 @@ def gq_annulus(f, r_outer, r_inner, n_rings, n_spokes):
     x, y, weights = gq_annulus_points(r_outer, r_inner, n_rings, n_spokes)
     val = np.array([f(x_, y_) for x_, y_ in zip(x, y)])
     return np.sum(val*weights)
+
+
+def __getattr__(name):
+    if name == 'ImageIntegrator':
+        from .deprecated import depr
+
+        depr('galsim.integ.ImageIntegrator', 2.9, 'galsim.integ.ChromaticIntegrator')
+        return ChromaticIntegrator
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
