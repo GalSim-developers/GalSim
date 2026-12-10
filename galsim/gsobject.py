@@ -1883,7 +1883,7 @@ class GSObject:
             return image.array.sum(dtype=float)
         else:
             # Need a temporary
-            if image.dtype in (np.complex128, np.int32, np.uint32):
+            if image.dtype in (np.float64, np.complex128, np.int32, np.uint32):
                 im1 = ImageD(bounds=image.bounds, scale=image.scale)
             else:
                 im1 = ImageF(bounds=image.bounds, scale=image.scale)
