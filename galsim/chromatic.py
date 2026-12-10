@@ -30,7 +30,6 @@ import copy
 
 from .gsobject import GSObject
 from .sed import SED
-from .bandpass import Bandpass
 from .position import Position, _PositionD
 from ._utilities import lazy_property, doc_inherit
 from .gsparams import GSParams
@@ -245,16 +244,11 @@ class ChromaticObject:
         return ret
 
     @staticmethod
-    def _get_multiplier(sed, bandpass, wave_list):
-        """Cached integral of product of sed and bandpass."""
-        wave_list = np.array(wave_list)
-        if len(wave_list) > 0:
-            bp = _LookupTable(wave_list, bandpass(wave_list), 'linear')
-            multiplier = bp.integrate_product(sed)
-        else:
-            multiplier = integ.int1d(lambda w: sed(w) * bandpass(w),
-                                     bandpass.blue_limit, bandpass.red_limit)
-        return multiplier
+    @utilities.LRU_Cache(maxsize=10)
+    def _get_multiplier(sed, bandpass):
+        """Cache the integral of the reference SED through the bandpass.
+        """
+        return sed.calculateFlux(bandpass)
 
     @staticmethod
     def resize_multiplier_cache(maxsize):
@@ -264,7 +258,7 @@ class ChromaticObject:
         Parameters:
             maxsize:    The new number of products to cache.
         """
-        ChromaticObject._multiplier_cache.resize(maxsize)
+        ChromaticObject._get_multiplier.resize(maxsize)
 
     def _fiducial_profile(self, bandpass):
         """
@@ -416,80 +410,113 @@ class ChromaticObject:
         """
         return self.sed.dimensionless
 
-    def _get_integrator(self, integrator, wave_list, bandpass):
-        # Decide on integrator.  If the user passed one of the integrators from galsim.integ, that's
-        # fine.  Otherwise we decide based on the adopted integration rule and the presence/absence
-        # of `wave_list`.
-        if isinstance(integrator, str):
-            if integrator == 'quadratic':
-                rule = integ.quadRule
-            elif integrator == 'trapezoidal':
-                rule = integ.trapzRule
-            elif integrator == 'midpoint':
-                rule = integ.midptRule
-            else:
-                raise GalSimValueError("Unrecognized integration rule", integrator,
-                                       ('trapezoidal', 'midpoint', 'quadratic'))
-            if len(wave_list) > 0:
-                integrator = integ.SampleIntegrator(rule)
-            else:
-                integrator = integ.ContinuousIntegrator(rule)
-        if not isinstance(integrator, integ.ImageIntegrator):
-            raise TypeError("Invalid type passed in for integrator!")
+    def integratedProfile(self, integrator, bandpass, *, gsparams, flux_ratio=None):
+        """Construct the integrated profile over the given bandpass.
 
-        # Merge self.wave_list into bandpass.wave_list if using a sampling integrator
-        if isinstance(integrator, integ.SampleIntegrator):
-            if len(wave_list) < 2:
-                raise GalSimIncompatibleValuesError(
-                    "Cannot use SampleIntegrator when Bandpass and SED are both analytic.",
-                    integrator=integrator, bandpass=bandpass, sed=self.sed)
-            bandpass = Bandpass(_LookupTable(wave_list, bandpass(wave_list), 'linear'), 'nm')
-        return integrator, bandpass
+        It uses the wavelengths and weights from the provided integrator.
 
-    def _get_effective_prof(self, bandpass, iimult, integrator, gsparams, flux_ratio=None):
-        """Integrate this profile with an additional SED weight supplied by outer transformations."""
+        Parameters:
+            integrator: A `galsim.integ.ChromaticIntegrator` with a wavelength quadrature rule.
+            bandpass:   The bandpass through which to integrate the object.
+            gsparams:   `GSParams` for the returned profile. Objects using stored interpolated
+                        images use their own `GSParams`.
+            flux_ratio: Additional scalar or wavelength-dependent factor to apply to the flux.
+                        [default: None]
+        """
         obj = self if flux_ratio is None else self * flux_ratio
-        # Get the actual integrator object, and maybe adjust the bandpass if necessary.
-        wave_list, _, _ = utilities.combine_wave_list(obj, bandpass)
-        integrator, bandpass = obj._get_integrator(integrator, wave_list, bandpass)
+        profiles = list(obj._weighted_profiles(integrator, bandpass))
+        return Add(profiles, gsparams=gsparams)
 
-        # Evaluate the profiles at the wave values where the integrator will need them.
-        # We save them here in a dict, so we can use this in the integrator, but also
-        # get the stepk/maxk values to set the image size and scale appropriately.
-        profile_dict = {wave: obj.evaluateAtWavelength(wave)
-                        for wave in integrator.calculateWaves(bandpass)}
-        profiles = profile_dict.values()
+    def _weighted_profiles(self, integrator, bandpass):
+        # Returns an iterator, rather than instantiated all of the profiles directly,
+        # in case there are memory concerns about that.
+        # _draw_samples uses them this way, consuming just one at a time.
+        waves, weights = integrator.getQuadrature(self, bandpass)
+        if not np.any(self.ref_sed(waves)):
+            raise GalSimError("Reference SED is zero at all integration wavelengths.")
+        for wave, weight in zip(waves, weights):
+            yield weight * self.evaluateAtWavelength(wave)
 
-        # Determine stepk, maxk the normal way we do this for sums so we can force
-        # them when making the InterpolatedImage. In addition to the efficiency benefit of
-        # saving the calls to calculateStepK and calculateMaxK, this is required if the
-        # obj has zero flux, since those cannot calculate either value from the image.
-        prof0 = min(profiles, key=lambda prof: prof.stepk) # We use prof0 again below.
-        stepk = prof0.stepk
-        maxk = max(prof.maxk for prof in profiles)
-        iiscale = math.pi / maxk
-        iiscale /= 2  # This seems to be required to make test_monochromatic_sed to pass.
-                      # Not sure why, since I thought straight nyquist should be good enough.
-                      # But if it's needed there, it's probably worth always doing, rather than
-                      # having that test use iimult=2.  And definitions of Nyquist are somewhat
-                      # confusing, so it's possible that we should expect to need a factor of
-                      # 2 smaller than nyquist for the pixel scale.  :-S
-        if iimult is not None:
-            iiscale /= iimult
+    def setupImage(self, bandpass, image, draw_kwargs, *, doK=False):
+        """Set up an output image using the profile at a fiducial wavelength.
 
-        # Set up the image using the one with the smallest stepk (needing the largest image).
-        image = prof0.drawImage(scale=iiscale, method='no_pixel', setup_only=True)
+        Parameters:
+            bandpass:    The bandpass used to select the fiducial wavelength.
+            image:       Image to set up, or ``None`` to allocate an image.
+            draw_kwargs: A dict of kwargs to pass to drawImage. Options used only for setup,
+                         such as dimensions and pixel scale, are removed from the dict.
+            doK:         Set up a Fourier-space image. [default: False]
 
-        # The dict __getitem__ function acts like a function of wavelength returning profiles,
-        # which is what the integrator needs.
-        effective_prof_image = integrator(profile_dict.__getitem__, bandpass, image,
-                                          {'method': 'no_pixel'})
+        Returns:
+            The output image, the fiducial wavelength in nanometers, and the monochromatic
+            profile at that wavelength.
+        """
+        wave, prof = self._fiducial_profile(bandpass)
+        draw = prof.drawKImage if doK else prof.drawImage
+        image = draw(image=image, setup_only=True, **draw_kwargs)
+        _remove_setup_kwargs(draw_kwargs)
+        return image, wave, prof
 
-        # Use the calculated stepk, maxk directly here.
-        return InterpolatedImage(effective_prof_image, gsparams=gsparams,
-                                 _force_stepk=stepk, _force_maxk=maxk)
+    @staticmethod
+    def _draw(prof, doK, **kwargs):
+        # draw_separable and draw_samples both do the same thing for real and fourier draws
+        # This helper calls the correct draw command for the two pathways.
+        if doK:
+            return prof.drawKImage(**kwargs)
+        else:
+            return prof.drawImage(**kwargs)
 
-    def drawImage(self, bandpass, image=None, integrator='quadratic', **kwargs):
+    def _draw_separable(self, bandpass, image, kwargs, doK):
+        image, wave, prof = self.setupImage(bandpass, image, kwargs, doK=doK)
+        multiplier = self._get_multiplier(self.ref_sed, bandpass)
+        prof *= multiplier / self.ref_sed(wave)
+        return self._draw(prof, doK, image=image, **kwargs)
+
+    def _draw_samples(self, integrator, bandpass, image, kwargs, doK):
+        # Integrate by drawing images for each sample, rather than building
+        # a single Sum profile and drawing that. This is an opt-in algorithm, which
+        # is available for when the profiles are memory heavy. It's always slightly
+        # slower than the regular method (though not much usually), but uses less memory.
+        # There is rarely an accuracy consideration, but there are some numerical
+        # differences in e.g. FFT grid spacing and similar choices.
+
+        # The weights at each wavelength are applied to the profile fluxes so the integral
+        # can just accumulate the images directly.
+        profiles = self._weighted_profiles(integrator, bandpass)
+
+        # Setup image based on the first profile.
+        first_profile = next(profiles)
+        setup_only = kwargs.pop('setup_only', False)
+        image = self._draw(first_profile, doK, image=image, setup_only=True, **kwargs)
+        if setup_only:
+            return image
+        _remove_setup_kwargs(kwargs)
+        add_to_image = kwargs.pop('add_to_image', False)
+
+        # Integer images need to accumulate in float and then convert to integer at the end.
+        work_image = image.view(dtype=np.float64) if image.isinteger else image.copy()
+        self._draw(first_profile, doK, image=work_image, **kwargs)
+        if not doK:
+            added_flux = work_image.added_flux
+        del first_profile
+
+        # Use add_to_image for the rest to accumulate the image.
+        for profile in profiles:
+            self._draw(profile, doK, image=work_image, add_to_image=True, **kwargs)
+            if not doK:
+                added_flux += work_image.added_flux
+            del profile
+
+        if add_to_image:
+            image += work_image
+        else:
+            image.copyFrom(work_image)
+        if not doK:
+            image.added_flux = added_flux
+        return image
+
+    def drawImage(self, bandpass, image=None, integrator='quadratic', *,
+                  integrate_images=False, **kwargs):
         """Base implementation for drawing an image of a `ChromaticObject`.
 
         Some subclasses may choose to override this for specific efficiency gains.  For instance,
@@ -532,29 +559,26 @@ class ChromaticObject:
             image:          Optionally, the Image to draw onto.  (See `GSObject.drawImage`
                             for details.)  [default: None]
             integrator:     When doing the exact evaluation of the profile, this argument should
-                            be one of the image integrators from galsim.integ, or a string
+                            be a `galsim.integ.ChromaticIntegrator`, or a string
                             'trapezoidal', 'midpoint', or 'quadratic', in which case the routine
                             will use a `SampleIntegrator` or `ContinuousIntegrator` depending on
                             whether or not the object has a ``wave_list``.  [default: 'quadratic',
                             which will try to select an appropriate integrator using the
                             quadratic integration rule automatically.]
+            integrate_images: Do the integration by drawing images at each wavelength rather
+                            than summing the profiles at each wavelength and drawing once.
+                            This is mostly a speed/memory tradeoff. If the profiles are memory
+                            intensive, integrating the images directly can save memory at the
+                            expense of a little running time (because of the repeated inverse
+                            Fourier transforms). There is little accuracy difference between
+                            the two methods in most cases. [default: False]
             **kwargs:       For all other kwarg options, see `GSObject.drawImage`
 
         Returns:
             the drawn `Image`.
         """
-        # Store the last bandpass used and any extra kwargs.
-        self._last_bp = bandpass
         if self.sed.dimensionless:
             raise GalSimSEDError("Can only draw ChromaticObjects with spectral SEDs.", self.sed)
-
-        # Setup output image using fiducial profile
-        wave0, prof0 = self._fiducial_profile(bandpass)
-        image = prof0.drawImage(image=image, setup_only=True, **kwargs)
-        _remove_setup_kwargs(kwargs)
-
-        # Determine combined self.wave_list and bandpass.wave_list
-        wave_list, _, _ = utilities.combine_wave_list(self, bandpass)
 
         # If there are photon ops, they'll probably need valid wavelengths, so add
         # WavelengthSampler as the first op in the list (if one isn't already present).
@@ -563,43 +587,33 @@ class ChromaticObject:
             wave_sampler = WavelengthSampler(self.sed, bandpass)
             kwargs['photon_ops'] = [wave_sampler] + kwargs['photon_ops']
 
+        # If the wavelength dependence is separable, just integrate the normalization.
         if self.separable:
-            multiplier = ChromaticObject._multiplier_cache(self.ref_sed, bandpass, tuple(wave_list))
-            prof0 *= multiplier/self.ref_sed(wave0)
-            image = prof0.drawImage(image=image, **kwargs)
-            return image
+            return self._draw_separable(bandpass, image, kwargs, doK=False)
 
         # Note to developers, if we get to this point, then the implementaion is to integrate
-        # drawn images as a function of wavelength.  This is quite slow.
+        # the profile as a function of wavelength.  This is quite slow.
         # Moreover, for method=phot, it cannot implement some features like save_photons=True.
         # The guards to avoid this happening for method=phot are mostly in the drawImage methods
         # of subclasses.  So if you find this happening, the solution is most likely to
         # specialize something in the subclass's drawImage method.
         assert kwargs.get('method', None) != 'phot'
 
-        # Get the actual integrator object, and maybe adjust the bandpass if necessary.
-        integrator, bandpass = self._get_integrator(integrator, wave_list, bandpass)
+        # Draw the image using the specified integration method.
+        integrator = integ.resolve_integrator(integrator, self, bandpass)
+        if integrate_images:
+            image = self._draw_samples(integrator, bandpass, image, kwargs, doK=False)
+        else:
+            prof = self.integratedProfile(integrator, bandpass, gsparams=self.gsparams)
+            image = prof.drawImage(image=image, **kwargs)
 
-        add_to_image = kwargs.pop('add_to_image', False)
-        integral = integrator(self.evaluateAtWavelength, bandpass, image, kwargs)
-
-        # For performance profiling, store the number of evaluations used for the last integration
-        # performed.  Note that this might not be very useful for ChromaticSum instances, which are
-        # drawn one profile at a time, and hence _last_n_eval will only represent the final
-        # component drawn.
-        self._last_n_eval = integrator.last_n_eval
-
-        # Apply integral to the initial image appropriately.
-        # Note: Don't do image = integral and return that for add_to_image==False.
-        #       Remember that python doesn't actually do assignments, so this won't update the
-        #       original image if the user provided one.  The following procedure does work.
-        if not add_to_image:
-            image.setZero()
-        image += integral
+        # Store the last bandpass and wcs in case needed for correlated noise.
+        self._last_bp = bandpass
         self._last_wcs = image.wcs
         return image
 
-    def drawKImage(self, bandpass, image=None, integrator='quadratic', **kwargs):
+    def drawKImage(self, bandpass, image=None, integrator='quadratic', *,
+                   integrate_images=False, **kwargs):
         """Base implementation for drawing the Fourier transform of a `ChromaticObject`.
 
         The task of drawKImage() in a chromatic context is exactly analogous to the task of
@@ -616,12 +630,15 @@ class ChromaticObject:
                         then it will be resized appropriately based on the profile's size.
                         [default: None]
             integrator: When doing the exact evaluation of the profile, this argument should be
-                        one of the image integrators from galsim.integ, or a string
+                        a `galsim.integ.ChromaticIntegrator`, or a string
                         'trapezoidal', 'midpoint', or 'quadratic', in which case the routine will
                         use a `SampleIntegrator` or `ContinuousIntegrator` depending on whether or
                         not the object has a ``wave_list``.  [default: 'quadratic', which will try
                         to select an appropriate integrator using the quadratic integration rule
                         automatically.]
+            integrate_images: Do the integration by drawing images at each wavelength rather
+                        than summing the profiles at each wavelength and drawing once.
+                        [default: False]
             **kwargs:   For all other kwarg options, see `GSObject.drawKImage`.
 
         Returns:
@@ -630,41 +647,15 @@ class ChromaticObject:
         if self.sed.dimensionless:
             raise GalSimSEDError("Can only drawK ChromaticObjects with spectral SEDs.", self.sed)
 
-        # Setup output image using fiducial profile
-        wave0, prof0 = self._fiducial_profile(bandpass)
-        image = prof0.drawKImage(image=image, setup_only=True, **kwargs)
-        _remove_setup_kwargs(kwargs)
-
-        # Determine combined self.wave_list and bandpass.wave_list
-        wave_list, _ , _ = utilities.combine_wave_list(self, bandpass)
-
         if self.separable:
-            multiplier = ChromaticObject._multiplier_cache(self.ref_sed, bandpass, tuple(wave_list))
-            prof0 *= multiplier/self.ref_sed(wave0)
-            image = prof0.drawKImage(image=image, **kwargs)
-            return image
+            return self._draw_separable(bandpass, image, kwargs, doK=True)
 
-        # Get the actual integrator object, and maybe adjust the bandpass if necessary.
-        integrator, bandpass = self._get_integrator(integrator, wave_list, bandpass)
-
-        add_to_image = kwargs.pop('add_to_image', False)
-        image_int = integrator(self.evaluateAtWavelength, bandpass, image, kwargs, doK=True)
-
-        # For performance profiling, store the number of evaluations used for the last integration
-        # performed.  Note that this might not be very useful for ChromaticSum instances, which are
-        # drawn one profile at a time, and hence _last_n_eval will only represent the final
-        # component drawn.
-        self._last_n_eval = integrator.last_n_eval
-
-        # Apply integral to the initial image appropriately.
-        # Note: Don't do image = integral and return that for add_to_image==False.
-        #       Remember that python doesn't actually do assignments, so this won't update the
-        #       original image if the user provided one.  The following procedure does work.
-        if add_to_image:
-            image += image_int
+        integrator = integ.resolve_integrator(integrator, self, bandpass)
+        if integrate_images:
+            return self._draw_samples(integrator, bandpass, image, kwargs, doK=True)
         else:
-            image._copyFrom(image_int)
-        return image
+            prof = self.integratedProfile(integrator, bandpass, gsparams=self.gsparams)
+            return prof.drawKImage(image=image, **kwargs)
 
     def evaluateAtWavelength(self, wave):
         """Evaluate this chromatic object at a particular wavelength.
@@ -1257,9 +1248,6 @@ class ChromaticObject:
         """
         return transform.Transform(self, offset=_PositionD(dx,dy))
 
-ChromaticObject._multiplier_cache = utilities.LRU_Cache(
-    ChromaticObject._get_multiplier, maxsize=10)
-
 
 class InterpolatedChromaticObject(ChromaticObject):
     """A `ChromaticObject` that uses interpolation of predrawn images to speed up subsequent
@@ -1421,14 +1409,20 @@ class InterpolatedChromaticObject(ChromaticObject):
 
     @lazy_property
     def stepk_vals(self):
+        """The Fourier sampling intervals of the stored profiles, in wavelength order.
+        """
         return np.array([ obj.stepk for obj in self.objs ])
 
     @lazy_property
     def maxk_vals(self):
+        """The maximum Fourier frequencies of the stored profiles, in wavelength order.
+        """
         return np.array([ obj.maxk for obj in self.objs ])
 
     @lazy_property
     def ims(self):
+        """The monochromatic images on the object's interpolation grid, in wavelength order.
+        """
         # Find the Nyquist scale for each, and to be safe, choose the minimum value to use for the
         # array of images that is being stored.
         nyquist_scale_vals = [ obj.nyquist_scale for obj in self.objs ]
@@ -1577,35 +1571,39 @@ class InterpolatedChromaticObject(ChromaticObject):
             temp.scaleFlux(len(temp)/len(photons))
             photons._copyFrom(temp, use, slice(None))
 
-    def _get_effective_prof(self, bandpass, iimult, integrator, gsparams, flux_ratio=None):
-        # Integrate on the stored grid without resampling it.
-        return self._get_interp_image(bandpass, integrator=integrator, _flux_ratio=flux_ratio)
+    def integratedProfile(self, integrator, bandpass, *, gsparams, flux_ratio=None):
+        """Integrate an `InterpolatedChromaticObject` on its stored image grid.
 
-    def _get_interp_image(self, bandpass, image=None, integrator='quadratic',
-                          _flux_ratio=None, **kwargs):
-        if _flux_ratio is None:
-            _flux_ratio = lambda w: np.ones_like(w)
-        # _flux_ratio might be a constant float.  For simplicity below, turn it into a function.
-        if not hasattr(_flux_ratio, '__call__'):
-            val = _flux_ratio
-            _flux_ratio = lambda w: np.full_like(w, val)
+        An optional scalar or wavelength-dependent flux factor can be included in the integral.
+        """
+        waves, weights = integrator.getQuadrature(self, bandpass, sed=flux_ratio)
+        im_weights = self._getStoredImageWeights(waves, weights, flux_ratio=flux_ratio)
+        integral = sum(wt*im for wt, im in zip(im_weights, self.ims) if wt != 0)
+        stepk = np.average(self.stepk_vals, weights=im_weights)
+        maxk = np.average(self.maxk_vals, weights=im_weights)
+        return InterpolatedImage(integral, gsparams=self.gsparams, _force_stepk=stepk,
+                                 _force_maxk=maxk)
 
-        # Setup output image using fiducial profile
-        # Note: we cannot just use self._imageAtWavelength, because that routine returns an image
-        # with whatever pixel scale was required to sample all the images properly.  We want to set
-        # up an output image that has the requested pixel scale, which might change the image size
-        # and so on.
-        _, prof0 = self._fiducial_profile(bandpass)
-        image = prof0.drawImage(image=image, setup_only=True, **kwargs)
-        _remove_setup_kwargs(kwargs)
+    def _getStoredImageWeights(self, wave_list, weights, *, flux_ratio):
+        """Map weighted monochromatic evaluations onto the object's stored images.
 
-        # determine combination of self.wave_list and bandpass.wave_list
-        wave_objs = [self, bandpass]
-        if isinstance(_flux_ratio, SED):
-            wave_objs += [_flux_ratio]
-        wave_list, _, _ = utilities.combine_wave_list(wave_objs)
-        integrator, bandpass = self._get_integrator(integrator, wave_list, bandpass)
-        wave_list = integrator.calculateWaves(bandpass)
+        The mapping uses the same linear interpolation and optional exact SED normalization
+        as `evaluateAtWavelength`.
+
+        Parameters:
+            wave_list:  Wavelengths at which the profile is evaluated, in nanometers.
+            weights:    Scalar weight for each wavelength in ``wave_list``.
+            flux_ratio: Additional scalar or wavelength-dependent factor to apply to the flux.
+
+        Returns:
+            A NumPy array giving the coefficient of each image in ``ims``.
+        """
+        if flux_ratio is None:
+            flux_ratio = lambda w: np.ones_like(w)
+        # Use a function for the flux ratio, including when it is a constant.
+        if not hasattr(flux_ratio, '__call__'):
+            val = flux_ratio
+            flux_ratio = lambda w: np.full_like(w, val)
 
         if np.any((wave_list < self.waves[0]) | (wave_list > self.waves[-1])):  # pragma: no cover
             # MJ: I'm pretty sure it's impossible to hit this.
@@ -1614,8 +1612,6 @@ class InterpolatedChromaticObject(ChromaticObject):
             raise GalSimRangeError("Requested wavelength is outside the allowed range.",
                                    bad_waves, self.waves[0], self.waves[-1])
 
-        # weights are the weights to use at each of the given wavelengths for the integration.
-        weights = integrator.rule.calculateWeights(wave_list, bandpass)
         # im_weights are the weights for the stored images.
         im_weights = np.zeros(len(self.waves))
         if self.use_exact_sed:
@@ -1631,21 +1627,13 @@ class InterpolatedChromaticObject(ChromaticObject):
                 exact_norm = self.ref_sed(w)
                 wt *= exact_norm/interp_norm
 
-            im_weights[lower_idx] += (1.-frac) * wt * _flux_ratio(w)
-            im_weights[lower_idx+1] += frac * wt * _flux_ratio(w)
+            im_weights[lower_idx] += (1.-frac) * wt * flux_ratio(w)
+            im_weights[lower_idx+1] += frac * wt * flux_ratio(w)
 
-        # Do the integral as a weighted sum.
-        integral = sum(wt*im for wt,im in zip(im_weights, self.ims) if wt!=0)
+        return im_weights
 
-        # Get the stepk, maxk using the same weights
-        stepk = np.average(self.stepk_vals, weights=im_weights)
-        maxk = np.average(self.maxk_vals, weights=im_weights)
-
-        # Instantiate the InterpolatedImage, using these stepk and maxk choices.
-        return InterpolatedImage(integral, gsparams=self.gsparams,
-                                 _force_stepk=stepk, _force_maxk=maxk)
-
-    def drawImage(self, bandpass, image=None, integrator='quadratic', **kwargs):
+    def drawImage(self, bandpass, image=None, integrator='quadratic', *,
+                  integrate_images=False, **kwargs):
         """Draw an image as seen through a particular bandpass using the stored interpolated
         images at the specified wavelengths.
 
@@ -1659,18 +1647,24 @@ class InterpolatedChromaticObject(ChromaticObject):
                             for details.)  [default: None]
             integrator:     The integration algorithm to use, as for `ChromaticObject.drawImage`.
                             [default: 'quadratic']
+            integrate_images: This option is ignored for InterpolatedChromaticObject.
+                            [default: False]
             **kwargs:       For all other kwarg options, see `GSObject.drawImage`.
 
         Returns:
             the drawn `Image`.
         """
-        # Store the last bandpass used.
-        self._last_bp = bandpass
         if self.sed.dimensionless:
             raise GalSimSEDError("Can only draw ChromaticObjects with spectral SEDs.", self.sed)
 
-        int_im = self._get_interp_image(bandpass, image=image, integrator=integrator, **kwargs)
-        image = int_im.drawImage(image=image, **kwargs)
+        integrator = integ.resolve_integrator(integrator, self, bandpass)
+        prof = self.integratedProfile(integrator, bandpass, gsparams=self.gsparams)
+        if image is not None:
+            image, _, _ = self.setupImage(bandpass, image, kwargs.copy())
+        image = prof.drawImage(image=image, **kwargs)
+
+        # Store the last bandpass and wcs in case needed for correlated noise.
+        self._last_bp = bandpass
         self._last_wcs = image.wcs
         return image
 
@@ -2196,21 +2190,22 @@ class ChromaticTransformation(ChromaticObject):
 
         return ChromaticTransformationPhotonOp(self)
 
-    def _get_effective_prof(self, bandpass, iimult, integrator, gsparams, flux_ratio=None):
-        # If we just have a regular (not chromatic) transformation, we get just apply it again
-        # to the effective profile of the original object.
-        if not self.chromatic and self._redshift is None:
+    def integratedProfile(self, integrator, bandpass, *, gsparams, flux_ratio=None):
+        # Preserve access to the original object's stored images through an achromatic transform.
+        if self.interpolated and not self.chromatic and self._redshift is None:
             flux_ratio = self._flux_ratio if flux_ratio is None else flux_ratio * self._flux_ratio
-            prof = self.original._get_effective_prof(
-                bandpass, iimult, integrator, gsparams, flux_ratio)
+            prof = self.original.integratedProfile(integrator, bandpass, gsparams=gsparams,
+                                                   flux_ratio=flux_ratio)
             return transform.Transform(prof, jac=self._jac, offset=_PositionD(*self._offset),
                                        gsparams=self._gsparams,
                                        propagate_gsparams=self._propagate_gsparams)
         else:
             # Otherwise, use the more general implementation in ChromaticObject.
-            return super()._get_effective_prof(bandpass, iimult, integrator, gsparams, flux_ratio)
+            return super().integratedProfile(integrator, bandpass, gsparams=gsparams,
+                                             flux_ratio=flux_ratio)
 
-    def drawImage(self, bandpass, image=None, integrator='quadratic', **kwargs):
+    def drawImage(self, bandpass, image=None, integrator='quadratic', *,
+                  integrate_images=False, **kwargs):
         """
         See `ChromaticObject.drawImage` for a full description.
 
@@ -2229,20 +2224,22 @@ class ChromaticTransformation(ChromaticObject):
                             or not the object has a ``wave_list``.  [default: 'quadratic',
                             which will try to select an appropriate integrator using the
                             quadratic integration rule automatically.]
+            integrate_images: Do the integration by drawing images at each wavelength rather
+                            than summing the profiles at each wavelength and drawing once.
+                            [default: False]
             **kwargs:       For all other kwarg options, see `GSObject.drawImage`.
 
         Returns:
             the drawn `Image`.
         """
-        # Store the last bandpass used.
-        self._last_bp = bandpass
         if self.sed.dimensionless:
             raise GalSimSEDError("Can only draw ChromaticObjects with spectral SEDs.", self.sed)
         if self.interpolated:
             # Use the wavelengths at which we interpolated the profile rather than draw this at
             # new wavelengths. The implementation below would be both inefficient and inaccurate
             # compared to using the interpolation wavelengths.
-            prof = self._get_effective_prof(bandpass, None, integrator, self.gsparams)
+            integrator = integ.resolve_integrator(integrator, self, bandpass)
+            prof = self.integratedProfile(integrator, bandpass, gsparams=self.gsparams)
             image = prof.drawImage(image=image, **kwargs)
         elif kwargs.get('method',None) == 'phot':
             # Need to calculate n_photons now using the fiducial profile, not self.original,
@@ -2279,7 +2276,11 @@ class ChromaticTransformation(ChromaticObject):
                     gal = gal._atRedshift(self._redshift)
                 image = gal.drawImage(bandpass, image=image, photon_ops=ops, **kwargs)
         else:
-            image = ChromaticObject.drawImage(self, bandpass, image, integrator, **kwargs)
+            image = ChromaticObject.drawImage(self, bandpass, image, integrator,
+                                              integrate_images=integrate_images, **kwargs)
+
+        # Store the last bandpass and wcs in case needed for correlated noise.
+        self._last_bp = bandpass
         self._last_wcs = image.wcs
         return image
 
@@ -2408,11 +2409,12 @@ class SimpleChromaticTransformation(ChromaticTransformation):
         Returns:
             the drawn `Image`.
         """
-        # Store the last bandpass used.
-        self._last_bp = bandpass
         if self.sed.dimensionless:
             raise GalSimSEDError("Can only draw ChromaticObjects with spectral SEDs.", self.sed)
         image = ChromaticObject.drawImage(self, bandpass, image, integrator, **kwargs)
+
+        # Store the last bandpass and wcs in case needed for correlated noise.
+        self._last_bp = bandpass
         self._last_wcs = image.wcs
         return image
 
@@ -2653,8 +2655,6 @@ class ChromaticSum(ChromaticObject):
         Returns:
             the drawn `Image`.
         """
-        # Store the last bandpass used.
-        self._last_bp = bandpass
         if self.sed.dimensionless:
             raise GalSimSEDError("Can only draw ChromaticObjects with spectral SEDs.", self.sed)
         add_to_image = kwargs.pop('add_to_image', False)
@@ -2665,13 +2665,14 @@ class ChromaticSum(ChromaticObject):
         if n_photons is None or kwargs.get('method', None) != 'phot':
             # Use given add_to_image for the first one, then add_to_image=True for the rest.
             image = self.obj_list[0].drawImage(
-                    bandpass, image=image, add_to_image=add_to_image, **kwargs)
+                    bandpass, image=image, integrator=integrator, add_to_image=add_to_image, **kwargs)
             _remove_setup_kwargs(kwargs)
             added_flux = image.added_flux
             if save_photons:
                 all_photons.append(image.photons)
             for obj in self.obj_list[1:]:
-                image = obj.drawImage(bandpass, image=image, add_to_image=True, **kwargs)
+                image = obj.drawImage(bandpass, image=image, integrator=integrator,
+                                      add_to_image=True, **kwargs)
                 added_flux += image.added_flux
                 if save_photons:
                     all_photons.append(image.photons)
@@ -2719,6 +2720,9 @@ class ChromaticSum(ChromaticObject):
             image.added_flux = added_flux
             if save_photons:
                 image.photons = PhotonArray.concatenate(all_photons)
+
+        # Store the last bandpass and wcs in case needed for correlated noise.
+        self._last_bp = bandpass
         self._last_wcs = image.wcs
         return image
 
@@ -2895,7 +2899,31 @@ class ChromaticConvolution(ChromaticObject):
         Parameters:
             maxsize:    The new number of effective profiles to cache.
         """
-        ChromaticConvolution._effective_prof_cache.resize(maxsize)
+        ChromaticConvolution._effective_prof.resize(maxsize)
+
+    @staticmethod
+    @utilities.LRU_Cache(maxsize=10)
+    def _effective_prof(obj, bandpass, iimult, integrator, gsparams):
+        integrator = integ.resolve_integrator(integrator, obj, bandpass)
+        profile = obj.integratedProfile(integrator, bandpass, gsparams=gsparams)
+        if iimult is None:
+            return profile
+
+        # If the integratedProfile is already an InterpolatedImage or a simple tranformation
+        # of one (e.g. if obj is an InterpolatedChromaticObject), then we can just return that.
+        original = profile
+        if isinstance(original, transform.Transformation):
+            original = original.original
+        if isinstance(original, InterpolatedImage):
+            return profile
+
+        # Otherwise, collapse the profile into an image to make an InterpolatedImage.
+        if not 0 < iimult < np.inf:
+            raise GalSimValueError("iimult must be positive and finite", iimult)
+        scale = math.pi / (2 * profile.maxk * iimult)
+        image = profile.drawImage(scale=scale, method='no_pixel', dtype=np.float64)
+        return InterpolatedImage(image, gsparams=profile.gsparams, _force_stepk=profile.stepk,
+                                 _force_maxk=profile.maxk)
 
     def __eq__(self, other):
         return (self is other or
@@ -2957,7 +2985,8 @@ class ChromaticConvolution(ChromaticObject):
     def _shoot(self, photons, rng):
         raise GalSimNotImplementedError("ChromaticConvolution cannot be used as a PhotonOp")
 
-    def drawImage(self, bandpass, image=None, integrator='quadratic', iimult=None, **kwargs):
+    def drawImage(self, bandpass, image=None, integrator='quadratic', iimult=1, *,
+                  integrate_images=False, **kwargs):
         """Optimized draw method for the `ChromaticConvolution` class.
 
         Works by finding sums of profiles which include separable portions, which can then be
@@ -2984,21 +3013,30 @@ class ChromaticConvolution(ChromaticObject):
                             which will try to select an appropriate integrator using the
                             quadratic integration rule automatically.]
             iimult:         Oversample any intermediate `InterpolatedImage` created to hold
-                            effective profiles by this amount. [default: None]
+                            effective profiles by this amount. Set this to``None`` to disable
+                            this approximation, which is more accurate but may be significantly
+                            slower. [default: 1]
+            integrate_images: Do the integration by drawing images at each wavelength rather
+                            than summing the profiles at each wavelength and drawing once.
+                            [default: False]
             **kwargs:       For all other kwarg options, see `GSObject.drawImage`.
 
         Returns:
             the drawn `Image`.
         """
-        # Store the last bandpass used.
-        self._last_bp = bandpass
         if self.sed.dimensionless:
             raise GalSimSEDError("Can only draw ChromaticObjects with spectral SEDs.", self.sed)
         # `ChromaticObject.drawImage()` can just as efficiently handle separable cases.
         if self.separable:
             image = ChromaticObject.drawImage(self, bandpass, image=image, **kwargs)
+            self._last_bp = bandpass
             self._last_wcs = image.wcs
             return image
+
+        phot = kwargs.get('method', 'auto') == 'phot'
+        if integrate_images and not phot:
+            return ChromaticObject.drawImage(self, bandpass, image=image, integrator=integrator,
+                                             integrate_images=True, **kwargs)
 
         # Now split up any `ChromaticSum`s:
         # This is the tricky part.  Some notation first:
@@ -3038,8 +3076,6 @@ class ChromaticConvolution(ChromaticObject):
         # the inseparable terms on which to do integration first, and then finish with convolution
         # last.
 
-        phot = kwargs.get('method', 'auto') == 'phot'
-
         # This optimization is not actually helpful when photon shooting.
         if not phot:
             # Here is the logic to turn
@@ -3056,7 +3092,7 @@ class ChromaticConvolution(ChromaticObject):
                     tmpobj = ChromaticConvolution(tmplist)
                     add_to_image = kwargs.pop('add_to_image', False)
                     image = tmpobj.drawImage(bandpass, image=image, integrator=integrator,
-                                            iimult=iimult, add_to_image=add_to_image, **kwargs)
+                                             iimult=iimult, add_to_image=add_to_image, **kwargs)
                     # Now add in the rest of the summands in turn, i.e., B and C
                     for summand in obj.obj_list[1:]:
                         tmplist = list(self.obj_list)
@@ -3066,25 +3102,22 @@ class ChromaticConvolution(ChromaticObject):
                         # add to previously started image
                         _remove_setup_kwargs(kwargs)
                         image = tmpobj.drawImage(bandpass, image=image, integrator=integrator,
-                                                iimult=iimult, add_to_image=True, **kwargs)
+                                                 iimult=iimult, add_to_image=True, **kwargs)
                     # Return the image here, breaking the loop early.  If there are two ChromaticSum
                     # instances in obj_list, then the above procedure will repeat in the recursion,
                     # effectively distributing the multiplication over both sums.
+                    self._last_bp = bandpass
                     self._last_wcs = image.wcs
                     return image
 
         # If program gets this far, the objects in obj_list should be atomic (non-ChromaticSum
         # and non-ChromaticConvolution).  (The latter case was dealt with in the constructor.)
 
-        # Setup output image using fiducial profile
-        wave0, prof0 = self._fiducial_profile(bandpass)
-        image = prof0.drawImage(image=image, setup_only=True, **kwargs)
-        _remove_setup_kwargs(kwargs)
-
         # If we are photon shooting, then we can move all non-spectral objects to the photon_ops
         # list and deal with them that way.  This both more accurate and more efficient for most
         # chromatic PSFs.
         if phot:
+            image, _, prof0 = self.setupImage(bandpass, image, kwargs)
             psfs = [obj for obj in self.obj_list if obj.dimensionless]
             gals = [obj for obj in self.obj_list if obj.spectral]
             assert len(gals) == 1  # Should have been checked by constructor.
@@ -3129,15 +3162,17 @@ class ChromaticConvolution(ChromaticObject):
 
         # Collapse inseparable profiles and chromatic normalizations into one effective profile
         # Note that at this point, insep_obj.sed should *not* be None.
-        effective_prof = ChromaticConvolution._effective_prof_cache(
+        effective_prof = ChromaticConvolution._effective_prof(
                 insep_obj, bandpass, iimult, integrator, self._gsparams)
 
-        # append effective profile to separable profiles (which should all be GSObjects)
+        # Append effective profile to separable profiles (which should all be GSObjects)
         sep_profs.append(effective_prof)
-        # finally, convolve and draw.
+        # Finally, convolve and draw.
         final_prof = convolve.Convolve(sep_profs, gsparams=self._gsparams,
                                        propagate_gsparams=self._propagate_gsparams)
         image = final_prof.drawImage(image=image, **kwargs)
+
+        self._last_bp = bandpass
         self._last_wcs = image.wcs
         return image
 
@@ -3157,11 +3192,6 @@ class ChromaticConvolution(ChromaticObject):
         covspec = covspecs[0]
         other = convolve.Convolve([obj for obj in self.obj_list if not hasattr(obj, 'covspec')])
         return covspec.toNoise(self._last_bp, other, self._last_wcs)  # rng=?
-
-
-ChromaticConvolution._effective_prof_cache = utilities.LRU_Cache(
-    lambda obj, bandpass, iimult, integrator, gsparams: obj._get_effective_prof(
-        bandpass, iimult, integrator, gsparams), maxsize=10)
 
 
 class ChromaticDeconvolution(ChromaticObject):
@@ -4045,12 +4075,8 @@ def _linearInterp(list, frac, lower_idx):
 def _remove_setup_kwargs(kwargs):
     # Helper function to remove from kwargs anything that is only used for setting up image and that
     # might otherwise interfere with drawImage.
-    kwargs.pop('dtype', None)
-    kwargs.pop('scale', None)
-    kwargs.pop('wcs', None)
-    kwargs.pop('nx', None)
-    kwargs.pop('ny', None)
-    kwargs.pop('bounds', None)
+    for name in ('dtype', 'scale', 'wcs', 'nx', 'ny', 'bounds'):
+        kwargs.pop(name, None)
 
 # Put these at the bottom to avoid circular import errors.
 from . import convolve
