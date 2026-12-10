@@ -489,6 +489,23 @@ def test_trapz_basic():
         check_dep(galsim.integ.trapz, func, 0.1, 1, points=2.3)
 
 @timer
+def test_continuous_integrator_deprecation():
+    """Check that the former uniform integrator name warns and still works for drawing.
+    """
+    # The deprecated name uses the same rule and grid as UniformIntegrator.
+    bandpass = galsim.Bandpass('1', 'nm', blue_limit=400.0, red_limit=600.0)
+    sed = galsim.SED('1', 'nm', 'fphotons')
+    obj = (galsim.Gaussian(sigma=0.5) * sed).dilate(lambda wave: wave / 500.0)
+    rule = galsim.integ.midptRule
+    old = check_dep(galsim.integ.ContinuousIntegrator, rule, N=4, use_endpoints=False)
+    uniform = galsim.integ.UniformIntegrator(rule, N=4, use_endpoints=False)
+    draw_kwargs = dict(nx=24, ny=24, scale=0.25, dtype=np.float64, method='no_pixel')
+    image = obj.drawImage(bandpass, integrator=old, **draw_kwargs)
+    reference = obj.drawImage(bandpass, integrator=uniform, **draw_kwargs)
+    np.testing.assert_array_equal(image.array, reference.array)
+
+
+@timer
 def test_hsm_depr():
     hsmp = check_dep(galsim.hsm.HSMParams, max_moment_nsig2=25.0)
     assert hsmp.max_moment_nsig2 == 0.

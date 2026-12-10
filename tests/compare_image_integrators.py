@@ -88,7 +88,7 @@ def compare_image_integrators():
     for N in [10, 30, 100, 300, 1000, 3000]:
         image = final.drawImage(
             bandpass, image=image,
-            integrator=galsim.integ.ContinuousIntegrator(rule=galsim.integ.midpt, N=N))
+            integrator=galsim.integ.UniformIntegrator(rule=galsim.integ.midpt, N=N))
         mom = silentgetmoments(image)
         outstring = '   {:4d} {:14.11f} {:14.11f} {:14.11f} {:14.11f} {:14.11f} {:14.11f} {:14.11f}'
         print(outstring.format(N, image.array.sum(), image.array.sum()-target, *mom))
@@ -99,7 +99,7 @@ def compare_image_integrators():
     for N in [10, 30, 100, 300, 1000, 3000]:
         image = final.drawImage(
             bandpass, image=image,
-            integrator=galsim.integ.ContinuousIntegrator(rule=np.trapz, N=N))
+            integrator=galsim.integ.UniformIntegrator(rule=np.trapz, N=N))
         mom = silentgetmoments(image)
         outstring = '   {:4d} {:14.11f} {:14.11f} {:14.11f} {:14.11f} {:14.11f} {:14.11f} {:14.11f}'
         print(outstring.format(N, image.array.sum(), image.array.sum()-target, *mom))
