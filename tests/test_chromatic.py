@@ -217,8 +217,9 @@ def test_draw_add_commutativity():
     assert_raises(TypeError, chromatic_final.drawKImage, bandpass,
                   integrator=galsim.integ.midptRule)
 
-    # Can't use base class directly.
-    assert_raises(NotImplementedError, galsim.integ.ImageIntegrator)
+    # Drawing with a chromatic integrator requires an implemented quadrature rule.
+    assert_raises(NotImplementedError, chromatic_final.drawImage, bandpass,
+                  integrator=galsim.integ.ChromaticIntegrator())
 
 
 @timer
@@ -269,6 +270,11 @@ def test_ChromaticConvolution_InterpolatedImage():
     np.testing.assert_array_almost_equal(
         II_flux2, 2.*II_flux, 5,
         err_msg="ChromaticConvolution * 2 resulted in wrong flux.")
+
+    # iimult must be positive, and finite.
+    assert_raises(galsim.GalSimValueError, final.drawImage, bandpass, image=image, iimult=-4)
+    assert_raises(galsim.GalSimValueError, final.drawImage, bandpass, image=image, iimult=0)
+    assert_raises(galsim.GalSimValueError, final.drawImage, bandpass, image=image, iimult=np.inf)
 
 
 @timer
@@ -737,6 +743,47 @@ def test_chromatic_flux():
     final.drawImage(bandpass, image=image)
     np.testing.assert_almost_equal(image.array.sum(), 1.0, 5,
                                    err_msg="withFlux doesn't work when obj has flux.")
+
+
+@timer
+def test_integrate_images():
+    """Test the integrate_images=True option.
+    """
+    # Make an inseparable chromatic object using a wavelength-dependent dilation.
+    throughput = galsim.LookupTable([400.0, 500.0, 600.0], [0.5, 1.0, 0.5], interpolant='linear')
+    bandpass = galsim.Bandpass(throughput, 'nm')
+    sed = galsim.SED('1', 'nm', 'fphotons').withFlux(100, bandpass)
+    source = (galsim.Gaussian(sigma=0.5) * sed).dilate(lambda wave: wave / 500.0)
+
+    # Check the setup_only early return.
+    image = source.drawImage(bandpass, nx=25, ny=25, scale=0.3, integrate_images=True,
+                             dtype=float, setup_only=True)
+    assert image.bounds == galsim.BoundsI(1, 25, 1, 25)
+    assert image.scale == 0.3
+    np.testing.assert_array_equal(image.array, 0)
+
+    # Drawing onto a specific image size/scale, integrating images should produce essentially
+    # the same answer as integrating profiles.
+    reference = source.drawImage(bandpass, image=image.copy())
+    image = source.drawImage(bandpass, image=image, integrate_images=True)
+    np.testing.assert_allclose(image.array, reference.array, atol=1.e-12, rtol=0)
+
+    # Check add_to_image=True.
+    image = source.drawImage(bandpass, image=image, integrate_images=True, add_to_image=True)
+    np.testing.assert_allclose(image.array, 2*reference.array, atol=1.e-12, rtol=0)
+
+    # The same holds for Fourier drawing.
+    reference = source.drawKImage(bandpass, nx=25, ny=25, scale=0.3)
+    kimage = source.drawKImage(bandpass, nx=25, ny=25, scale=0.3, integrate_images=True)
+    np.testing.assert_allclose(kimage.array, reference.array, atol=1.e-12, rtol=0)
+
+    # Drawing onto an integer image round the final answer to the nearest integer.
+    reference = source.drawImage(bandpass, nx=32, ny=32, scale=0.3, dtype=np.float64,
+                                 method='no_pixel')
+    image = galsim.ImageI(bounds=reference.bounds, wcs=reference.wcs)
+    source.drawImage(bandpass, image=image, integrate_images=True, method='no_pixel')
+    np.testing.assert_array_equal(image.array, np.around(reference.array))
+    np.testing.assert_allclose(image.added_flux, reference.added_flux, rtol=1.e-12)
 
 
 @timer
@@ -1835,6 +1882,11 @@ def test_interpolated_ChromaticObject():
         im_interp.array, im_exact.array, atol=1.e-4,
         err_msg='Interpolated ChromaticObject results differ for exact vs. interpolated')
 
+    # A convolution with an interpolated object ignores the iimult setting. It always
+    # uses the stored interpolation samples.
+    stored = interp_obj.drawImage(bandpass, image=im_exact.copy(), scale=scale, iimult=None)
+    np.testing.assert_array_equal(im_interp.array, stored.array)
+
     # And test with midpoint rule (non-default).
     im_interp = interp_obj.drawImage(bandpass, image=im_interp, integrator='midpoint', scale=scale)
     np.testing.assert_allclose(
@@ -1872,6 +1924,13 @@ def test_interpolated_ChromaticObject():
     reference = galsim.ChromaticObject.drawImage(
         source, bandpass, image=im_exact.copy(), integrator=integrator)
     np.testing.assert_allclose(drawn.array, reference.array, atol=1.e-4, rtol=0.)
+
+    # The integrate_images option is irrelevant for interpolated objects.
+    for obj in [interp_exact, source]:
+        reference = obj.drawImage(bandpass, nx=40, ny=40, scale=scale, integrator=integrator)
+        drawn = galsim.Image(bounds=reference.bounds, wcs=reference.wcs, dtype=reference.dtype)
+        drawn = obj.drawImage(bandpass, image=drawn, integrator=integrator, integrate_images=True)
+        np.testing.assert_array_equal(drawn.array, reference.array)
 
     # Check that we can turn interpolation off and on at will.
     other_psf = interp_psf.deinterpolated
@@ -2227,13 +2286,20 @@ def test_ChromaticOpticalPSF(run_slow):
     with assert_raises(TypeError):
         galsim.ChromaticOpticalPSF(lam=lam, diam=diam, aper=psf2._aper, obscuration=0.3)
 
+    # Using integrate_images=True gives essentially the same answer as the iimult=None
+    # option, but uses less memory.
+    obj = galsim.Convolve(star, psf)
+    im_profile = obj.drawImage(bandpass, scale=scale, dtype=np.float64, iimult=None)
+    im_streamed = galsim.ImageD(bounds=im_profile.bounds, wcs=im_profile.wcs)
+    obj.drawImage(bandpass, image=im_streamed, integrate_images=True)
+    np.testing.assert_allclose(im_streamed.array, im_profile.array, atol=1.e-12, rtol=0)
+
     # We will compare to this reference image below.  Make it if it doesn't exist yet.
     # This used to take a long time to make, but now it's pretty fast (<2 seconds to make), so
     # just make it on demand if it doesn't exist rather than store it in the repo.
     # The interpolated version is still a lot faster, especially for repeated usage.
     if not os.path.isfile(os.path.join(refdir, 'r_exact.fits')):
         t2 = time.time()
-        obj = galsim.Convolve(star, psf)
         # Use iimult=2 for better accuracy on this "exact" version.
         im_r_ref = obj.drawImage(bandpass, scale=scale, iimult=2)
         im_r_ref.write(os.path.join(refdir, 'r_exact.fits'))
@@ -2468,8 +2534,9 @@ def test_phot(run_slow):
             t0 = time.time()
             # This is the old way that photon shooting used to work.  The new way will be tested
             # below.  But since it now uses photon_ops, we'll wait to test that last.
-            effective_psf = (psf*gal.sed)._get_effective_prof(
-                    bandpass, integrator='trapezoidal', gsparams=psf.gsparams, iimult=None)
+            effective_psf = galsim.ChromaticConvolution._effective_prof(
+                    psf * gal.sed, bandpass, iimult=1, integrator='trapezoidal',
+                    gsparams=psf.gsparams)
             temp_obj = galsim.Convolve(gal_achrom/flux,effective_psf)
             im2 = temp_obj.drawImage(image=im1.copy(), method='phot', rng=rng)
             t1 = time.time()
@@ -2790,6 +2857,18 @@ def test_chromatic_image_setup():
                                    "Got wrong output image scale using nx=, ny= keywords.")
     np.testing.assert_almost_equal(img2.scale, 0.2, 9,
                                    "Got wrong output image scale using bounds= keyword.")
+
+    # Automatic sizing uses the effective convolved profile across the full band, not just
+    # the profile at the effective wavelength. Use an extreme dilation that exaggerates
+    # the difference.
+    sed = galsim.SED('1.0', 'nm', 'fphotons')
+    bp = galsim.Bandpass('1.0', 'nm', blue_limit=400.0, red_limit=800.0)
+    source = (galsim.Gaussian(sigma=0.7) * sed).dilate(lambda wave: (wave / 600.0)**3)
+    obj = galsim.Convolve(source, galsim.Gaussian(sigma=0.25))
+    actual = obj.drawImage(bp, iimult=None)
+    reference = galsim.ChromaticObject.drawImage(obj, bp)
+    assert actual.bounds == reference.bounds
+    np.testing.assert_allclose(actual.scale, reference.scale, rtol=1.e-14)
 
 
 @timer
