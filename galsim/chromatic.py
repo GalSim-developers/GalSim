@@ -546,6 +546,23 @@ class ChromaticObject:
             >>> integrator = galsim.integ.ContinuousIntegrator(rule=galsim.integ.midptRule, N=100)
             >>> image = chromatic_obj.drawImage(bandpass, integrator=integrator)
 
+        You can also choose to use Gauss-Legendre integration with a fixed number of nodes
+        using the `GaussLegendreIntegrator`::
+
+            >>> integrator = galsim.integ.GaussLegendreIntegrator(N=8)
+            >>> image = chromatic_obj.drawImage(bandpass, integrator=integrator)
+
+        You can also use a shorthand name for the above integrators by passing a string:
+
+        ``'midpoint'``
+            Either SampleIntegrator or ContinuousIntegrator with `midptRule`.
+        ``'trapezoidal'``
+            Either SampleIntegrator or ContinuousIntegrator with `trapzRule`.
+        ``'quadratic'``
+            Either SampleIntegrator or ContinuousIntegrator with `quadRule`.
+        ``'gausslegendreN'``
+            GaussLegendreIntegrator with N nodes.
+
         Finally, this method uses a cache to avoid recomputing the integral over the product of
         the bandpass and object SED when possible (i.e., for separable profiles).  Because the
         cache size is finite, users may find that it is more efficient when drawing many images
@@ -559,12 +576,8 @@ class ChromaticObject:
             image:          Optionally, the Image to draw onto.  (See `GSObject.drawImage`
                             for details.)  [default: None]
             integrator:     When doing the exact evaluation of the profile, this argument should
-                            be a `galsim.integ.ChromaticIntegrator`, or a string
-                            'trapezoidal', 'midpoint', or 'quadratic', in which case the routine
-                            will use a `SampleIntegrator` or `ContinuousIntegrator` depending on
-                            whether or not the object has a ``wave_list``.  [default: 'quadratic',
-                            which will try to select an appropriate integrator using the
-                            quadratic integration rule automatically.]
+                            be a `galsim.integ.ChromaticIntegrator`, or a string (see above).
+                            [default: 'quadratic']
             integrate_images: Do the integration by drawing images at each wavelength rather
                             than summing the profiles at each wavelength and drawing once.
                             This is mostly a speed/memory tradeoff. If the profiles are memory
@@ -629,13 +642,9 @@ class ChromaticObject:
                         will be created.  If ``image`` is given, but its bounds are undefined,
                         then it will be resized appropriately based on the profile's size.
                         [default: None]
-            integrator: When doing the exact evaluation of the profile, this argument should be
-                        a `galsim.integ.ChromaticIntegrator`, or a string
-                        'trapezoidal', 'midpoint', or 'quadratic', in which case the routine will
-                        use a `SampleIntegrator` or `ContinuousIntegrator` depending on whether or
-                        not the object has a ``wave_list``.  [default: 'quadratic', which will try
-                        to select an appropriate integrator using the quadratic integration rule
-                        automatically.]
+            integrator: When doing the exact evaluation of the profile, this argument should
+                        be a `galsim.integ.ChromaticIntegrator`, or a string (see `drawImage`
+                        for options).  [default: 'quadratic']
             integrate_images: Do the integration by drawing images at each wavelength rather
                         than summing the profiles at each wavelength and drawing once.
                         [default: False]
@@ -2217,13 +2226,8 @@ class ChromaticTransformation(ChromaticObject):
                             integrate.
             image:          Optionally, the `Image` to draw onto.  (See `GSObject.drawImage`
                             for details.)  [default: None]
-            integrator:     When doing the exact evaluation of the profile, this argument should
-                            be one of the image integrators from galsim.integ, or a string
-                            'trapezoidal', 'midpoint', 'quadratic', in which case the routine will
-                            use a `SampleIntegrator` or `ContinuousIntegrator` depending on whether
-                            or not the object has a ``wave_list``.  [default: 'quadratic',
-                            which will try to select an appropriate integrator using the
-                            quadratic integration rule automatically.]
+            integrator:     The integration algorithm to use, as for `ChromaticObject.drawImage`.
+                            [default: 'quadratic']
             integrate_images: Do the integration by drawing images at each wavelength rather
                             than summing the profiles at each wavelength and drawing once.
                             [default: False]
@@ -2394,16 +2398,8 @@ class SimpleChromaticTransformation(ChromaticTransformation):
                             integrate.
             image:          Optionally, the `Image` to draw onto.  (See `GSObject.drawImage`
                             for details.)  [default: None]
-            integrator:     When doing the exact evaluation of the profile, this argument should
-                            be one of the image integrators from galsim.integ, or a string
-                            'trapezoidal', 'midpoint', 'quadratic', in which case the routine will
-                            use a `SampleIntegrator` or `ContinuousIntegrator` depending on whether
-                            or not the object has a ``wave_list``.  [default: 'quadratic',
-                            which will try to select an appropriate integrator using the
-                            quadratic integration rule automatically.]
-                            If the object being transformed is an `InterpolatedChromaticObject`,
-                            then ``integrator`` can only be a string, either 'midpoint',
-                            'trapezoidal', or 'quadratic'.
+            integrator:     The integration algorithm to use, as for `ChromaticObject.drawImage`.
+                            [default: 'quadratic']
             **kwargs:       For all other kwarg options, see `GSObject.drawImage`.
 
         Returns:
@@ -2643,13 +2639,8 @@ class ChromaticSum(ChromaticObject):
                             integrate.
             image:          Optionally, the `Image` to draw onto.  (See `GSObject.drawImage`
                             for details.)  [default: None]
-            integrator:     When doing the exact evaluation of the profile, this argument should
-                            be one of the image integrators from galsim.integ, or a string
-                            'trapezoidal', 'midpoint', 'quadratic', in which case the routine will
-                            use a `SampleIntegrator` or `ContinuousIntegrator` depending on whether
-                            or not the object has a ``wave_list``.  [default: 'quadratic',
-                            which will try to select an appropriate integrator using the
-                            quadratic integration rule automatically.]
+            integrator:     The integration algorithm to use, as for `ChromaticObject.drawImage`.
+                            [default: 'quadratic']
             **kwargs:       For all other kwarg options, see `GSObject.drawImage`.
 
         Returns:
@@ -3005,13 +2996,8 @@ class ChromaticConvolution(ChromaticObject):
                             integrate.
             image:          Optionally, the `Image` to draw onto.  (See `GSObject.drawImage`
                             for details.)  [default: None]
-            integrator:     When doing the exact evaluation of the profile, this argument should
-                            be one of the image integrators from galsim.integ, or a string
-                            'trapezoidal', 'midpoint', or 'quadratic', in which case the routine
-                            will use a `SampleIntegrator` or `ContinuousIntegrator` depending on
-                            whether or not the object has a ``wave_list``.  [default: 'quadratic',
-                            which will try to select an appropriate integrator using the
-                            quadratic integration rule automatically.]
+            integrator:     The integration algorithm to use, as for `ChromaticObject.drawImage`.
+                            [default: 'quadratic']
             iimult:         Oversample any intermediate `InterpolatedImage` created to hold
                             effective profiles by this amount. Set this to``None`` to disable
                             this approximation, which is more accurate but may be significantly
