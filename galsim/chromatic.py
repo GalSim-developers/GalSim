@@ -278,12 +278,13 @@ class ChromaticObject:
         # Prioritize wavelengths near the bandpass effective wavelength.
         candidate_waves = candidate_waves[np.argsort(np.abs(candidate_waves - bpwave))]
         for w in candidate_waves:
-            if bandpass.blue_limit <= w <= bandpass.red_limit:
-                prof0 = self.evaluateAtWavelength(w)
-                if self.ref_sed(w) != 0:
-                    return w, prof0
+            if bandpass.blue_limit <= w <= bandpass.red_limit and self.ref_sed(w) != 0:
+                return w, self.evaluateAtWavelength(w)
 
-        raise GalSimError("Could not locate fiducial wavelength where SED * Bandpass is nonzero.")
+        if self.ref_sed.spectral and self._get_multiplier(self.ref_sed, bandpass) != 0:
+            raise GalSimError("Could not locate fiducial wavelength where SED * Bandpass is nonzero.")
+        # The original profile still supplies image geometry.
+        return bpwave, prof0
 
     def _approxWavelength(self, wave):
         # If a class doesn't have any more appropriate choice, just use evaluateAtWavelength
@@ -432,8 +433,6 @@ class ChromaticObject:
         # in case there are memory concerns about that.
         # _draw_samples uses them this way, consuming just one at a time.
         waves, weights = integrator.getQuadrature(self, bandpass)
-        if not np.any(self.ref_sed(waves)):
-            raise GalSimError("Reference SED is zero at all integration wavelengths.")
         for wave, weight in zip(waves, weights):
             yield weight * self.evaluateAtWavelength(wave)
 
@@ -467,9 +466,12 @@ class ChromaticObject:
             return prof.drawImage(**kwargs)
 
     def _draw_separable(self, bandpass, image, kwargs, doK):
-        image, wave, prof = self.setupImage(bandpass, image, kwargs, doK=doK)
         multiplier = self._get_multiplier(self.ref_sed, bandpass)
-        prof *= multiplier / self.ref_sed(wave)
+        image, wave, prof = self.setupImage(bandpass, image, kwargs, doK=doK)
+        if multiplier == 0:
+            prof *= 0.
+        else:
+            prof *= multiplier / self.ref_sed(wave)
         return self._draw(prof, doK, image=image, **kwargs)
 
     def _draw_samples(self, integrator, bandpass, image, kwargs, doK):
@@ -1513,7 +1515,7 @@ class InterpolatedChromaticObject(ChromaticObject):
         if self.use_exact_sed:
             interp_norm = _linearInterp(self.ref_sed(self.waves), frac, lower_idx)
             exact_norm = self.ref_sed(wave)
-            im *= exact_norm/interp_norm
+            im *= exact_norm/interp_norm if exact_norm != 0 else 0.
 
         return im, stepk, maxk
 
@@ -1587,9 +1589,15 @@ class InterpolatedChromaticObject(ChromaticObject):
         """
         waves, weights = integrator.getQuadrature(self, bandpass, sed=flux_ratio)
         im_weights = self._getStoredImageWeights(waves, weights, flux_ratio=flux_ratio)
-        integral = sum(wt*im for wt, im in zip(im_weights, self.ims) if wt != 0)
-        stepk = np.average(self.stepk_vals, weights=im_weights)
-        maxk = np.average(self.maxk_vals, weights=im_weights)
+        if np.any(im_weights):
+            integral = sum(wt*im for wt, im in zip(im_weights, self.ims) if wt != 0)
+            stepk = np.average(self.stepk_vals, weights=im_weights)
+            maxk = np.average(self.maxk_vals, weights=im_weights)
+        else:
+            # Use the stored image grid and sampling limits for a blank image.
+            integral = 0. * self.ims[0]
+            stepk = self.stepk_vals[0]
+            maxk = self.maxk_vals[0]
         return InterpolatedImage(integral, gsparams=self.gsparams, _force_stepk=stepk,
                                  _force_maxk=maxk)
 
@@ -1634,6 +1642,8 @@ class InterpolatedChromaticObject(ChromaticObject):
             if self.use_exact_sed:
                 interp_norm = _linearInterp(ref_sed_vals, frac, lower_idx)
                 exact_norm = self.ref_sed(w)
+                if exact_norm == 0:
+                    continue
                 wt *= exact_norm/interp_norm
 
             im_weights[lower_idx] += (1.-frac) * wt * flux_ratio(w)
@@ -2246,10 +2256,15 @@ class ChromaticTransformation(ChromaticObject):
             prof = self.integratedProfile(integrator, bandpass, gsparams=self.gsparams)
             image = prof.drawImage(image=image, **kwargs)
         elif kwargs.get('method',None) == 'phot':
-            # Need to calculate n_photons now using the fiducial profile, not self.original,
-            # since the transformation may (often does) change the flux.
             flux = self.calculateFlux(bandpass)
             wave0, prof0 = self._fiducial_profile(bandpass)
+            if self.ref_sed(wave0) == 0:
+                image = prof0.drawImage(image=image, **kwargs)
+                self._last_bp = bandpass
+                self._last_wcs = image.wcs
+                return image
+            # Need to calculate n_photons now using the fiducial profile, not self.original,
+            # since the transformation may (often does) change the flux.
             prof1 = prof0.withFlux(flux)
             n_photons = kwargs.pop('n_photons', 0)
             poisson_flux = kwargs.pop('poisson_flux', n_photons == 0.)
@@ -3103,7 +3118,10 @@ class ChromaticConvolution(ChromaticObject):
         # list and deal with them that way.  This both more accurate and more efficient for most
         # chromatic PSFs.
         if phot:
-            image, _, prof0 = self.setupImage(bandpass, image, kwargs)
+            flux = self.calculateFlux(bandpass)
+            image, wave0, prof0 = self.setupImage(bandpass, image, kwargs)
+            if self.ref_sed(wave0) == 0:
+                return prof0.drawImage(image=image, **kwargs)
             psfs = [obj for obj in self.obj_list if obj.dimensionless]
             gals = [obj for obj in self.obj_list if obj.spectral]
             assert len(gals) == 1  # Should have been checked by constructor.
@@ -3112,7 +3130,6 @@ class ChromaticConvolution(ChromaticObject):
 
             # Need to calculate n_photons now using the fiducial profile, not gal, in case the
             # PSF has an interpolated image (e.g. OpticalPSF) which needs more photons.
-            flux = self.calculateFlux(bandpass)
             prof1 = prof0.withFlux(flux)
             n_photons = kwargs.pop('n_photons', 0)
             poisson_flux = kwargs.pop('poisson_flux', n_photons == 0.)
@@ -3143,7 +3160,11 @@ class ChromaticConvolution(ChromaticObject):
             if not obj.separable:
                 continue
             wave0, prof0 = obj._fiducial_profile(bandpass)
-            sep_profs.append(prof0 / obj.ref_sed(wave0))
+            ref_density = obj.ref_sed(wave0)
+            if ref_density == 0:
+                return ChromaticObject.drawImage(self, bandpass, image=image, integrator=integrator,
+                                                 **kwargs)
+            sep_profs.append(prof0 / ref_density)
             insep_obj *= obj.ref_sed
 
         # Collapse inseparable profiles and chromatic normalizations into one effective profile
