@@ -66,3 +66,5 @@ Bug Fixes
   negative values. (#1352)
 - Fixed a number of places where GalSim implicitly assumed that profiles have positive flux,
   including photon shooting, real-space convolution, and size measurements. (#1352)
+- Changed chromatic drawing to correctly handle cases where the flux density is zero at some
+  locations in the band, which used to raise an exception.
