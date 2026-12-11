@@ -57,3 +57,5 @@ Performance Improvements
 Bug Fixes
 ---------
 
+- Changed chromatic drawing to correctly handle cases where the flux density is zero at some
+  locations in the band, which used to raise an exception.

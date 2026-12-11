@@ -2763,18 +2763,15 @@ def test_chromatic_zero_flux():
         assert abs(image.array.sum()) < 2.e-7
         np.testing.assert_allclose(image.array, reference.array, atol=2.e-5, rtol=0.)
 
-    # If the sed itself is completely zero, that doesn't work.
-    zero_sed = galsim.SED('0', 'nm', 'fphotons')
-    for obj in [kernel * zero_sed, galsim.Convolve(psf, kernel) * zero_sed]:
-        with assert_raises(galsim.GalSimError):
-            obj.drawImage(bp, nx=32, ny=32, scale=0.1)
-        with assert_raises(galsim.GalSimError):
-            obj.drawKImage(bp, nx=33, ny=33, scale=0.2)
-
 @timer
-def test_chromatic_fiducial_wavelength():
-    """ Check that chromatic code can handle profiles with flux(effective_wavelength) = 0.
+def test_chromatic_zero_flux_density():
+    """Check that chromatic code can handle profiles with zero flux density at some waves.
+
+    This includes cases where the total SED flux is zero and also where the flux density at the
+    specific locations is zero, but not everywhere.
     """
+    # First check when there are plenty of wavelength sample with non-zero flux, but the
+    # normal fiducial wavelength (550 nm here) has zero flux density.
     waves = np.arange(500., 600.1, 10.)
     blue_flux = waves < 550.0
     red_flux = waves > 550.0
@@ -2783,21 +2780,80 @@ def test_chromatic_fiducial_wavelength():
                           'nm', 'flambda')
     red_sed = galsim.SED(galsim.LookupTable(waves, red_flux, interpolant='linear'),
                          'nm', 'flambda')
-
     gal1 = galsim.Gaussian(fwhm=1) * blue_sed
     gal2 = galsim.Gaussian(fwhm=1) * red_sed
     img1 = gal1.drawImage(bp)
     img2 = gal2.drawImage(bp)
-    # Didn't see an obvious np.testing method for checking finiteness, so just use assert.
-    assert np.isfinite(img1.array.sum()), "drawImage failed to identify fiducial wavelength"
-    assert np.isfinite(img2.array.sum()), "drawImage failed to identify fiducial wavelength"
+    assert img1.array.sum() > 0
+    assert img2.array.sum() > 0
 
-    # Pathalogical sed that is zero across the band.
-    bad_sed = galsim.SED(galsim.LookupTable([300,498,499,601,602,800],
-                                            [  1,  1,  0,  0,  1,  1], 'linear'), 'nm', 'flambda')
-    gal3 = galsim.Gaussian(fwhm=1) * bad_sed
-    with assert_raises(galsim.GalSimError):
-        gal3.drawImage(bp)
+    # When there are not wavelength samples, the code only tries the band effective wavelength,
+    # so here it cannot find a fiducial wavelength with non-zero flux.
+    # However, It still manages to draw a valid image.
+    # This case uses the same shape SED as blue_flux above, but without waves.
+    bp = galsim.Bandpass('1', 'nm', blue_limit=500.0, red_limit=600.0)
+    transmission = galsim.SED(lambda wave: 1.0 * (wave < 550.0), 'nm', '1')
+    psf = galsim.Gaussian(sigma=0.2)
+    gal = galsim.Gaussian(sigma=0.5)
+    sed = galsim.SED('1', 'nm', 'fphotons')
+    source = (gal * sed).shift(dx=lambda wave: (wave - 550.0) / 100.0, dy=0.0)
+    obj = galsim.Convolve(source, psf * transmission)
+
+    # The only fiducial wavelength candidate is 550 nm, where the sed is 0.
+    # Using a midpoint rule with N=2, the integral uses wave=525 and 575.
+    # The former is non-zero, where the galaxy is shifted by -0.25 arcsec.
+    # The flux is 50 from the integral of 1 from 500 to 550 nm.
+    rule = galsim.integ.UniformIntegrator(galsim.integ.midptRule, N=2, use_endpoints=False)
+    kwargs = dict(nx=32, ny=32, scale=0.2, dtype=np.float64)
+    image = obj.drawImage(bp, integrator=rule, **kwargs)
+    expected = 50.0 * galsim.Convolve(gal.shift(-0.25, 0.0), psf)
+    np.testing.assert_allclose(image.array, expected.drawImage(**kwargs).array, atol=1.e-12)
+
+    # Now test an SED that is zero throughout the band and positive on either side.
+    bp = galsim.Bandpass('1', 'nm', blue_limit=500.0, red_limit=600.0)
+    table = galsim.LookupTable([400.0, 500.0, 600.0, 700.0], [1.0, 0.0, 0.0, 1.0], 'linear')
+    sed = galsim.SED(table, 'nm', 'fphotons')
+    gal = galsim.Gaussian(sigma=0.5) * sed
+    psf = galsim.ChromaticObject(galsim.Gaussian(sigma=0.3)).dilate(lambda wave: wave / 550.0)
+    source = psf * sed
+    interp = source.interpolate([500.0, 550.0, 600.0])
+    convolved = galsim.Convolve(gal, psf)
+
+    # Blank real and Fourier images can use the automatically chosen grid.
+    for obj in (gal, source, interp, convolved):
+        image = obj.drawImage(bp)
+        np.testing.assert_array_equal(image.array, 0)
+        kimage = obj.drawKImage(bp)
+        np.testing.assert_array_equal(kimage.array, 0)
+
+    # Photon shooting produces a blank image even with a requested photon count.
+    for obj in (gal, source, convolved):
+        image = obj.drawImage(bp, method='phot', n_photons=100)
+        np.testing.assert_array_equal(image.array, 0)
+
+    # Finally, a case where the SED is non-zero at some valid wavelengths, but the
+    # integration rule is too coarse to use them. Here the trapz rule with N=1 only
+    # samples the endpoints, not the band center where the SED is positive.
+    # The result is that the integral comes out zero.
+    bp = galsim.Bandpass('1', 'nm', blue_limit=500.0, red_limit=600.0)
+    table = galsim.LookupTable([500.0, 550.0, 600.0], [0.0, 1.0, 0.0], 'linear')
+    sed = galsim.SED(table, 'nm', 'fphotons')
+    source = (galsim.Gaussian(sigma=0.5) * sed).dilate(lambda wave: wave / 550.0)
+    integrator = galsim.integ.UniformIntegrator(galsim.integ.trapzRule, N=1)
+    kwargs = dict(integrator=integrator, nx=24, ny=24)
+
+    # Both ways of doing the integral (image or profile) result in blank real and Fourier images.
+    for integrate_images in (False, True):
+        image = source.drawImage(bp, integrate_images=integrate_images, **kwargs)
+        np.testing.assert_array_equal(image.array, 0)
+        kimage = source.drawKImage(bp, integrate_images=integrate_images, **kwargs)
+        np.testing.assert_array_equal(kimage.array, 0)
+
+        # Also zero when convolved with something (which hits different pathways).
+        convolved = galsim.Convolve(source, galsim.Gaussian(sigma=0.2))
+        image = convolved.drawImage(bp, integrate_images=integrate_images, **kwargs)
+        np.testing.assert_array_equal(image.array, 0)
+
 
 @timer
 def test_convolve_pixel():
