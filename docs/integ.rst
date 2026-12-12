@@ -40,3 +40,7 @@ Integration
     :members:
     :show-inheritance:
 
+.. autoclass:: galsim.integ.SEDWeightedIntegrator
+    :members:
+    :show-inheritance:
+
