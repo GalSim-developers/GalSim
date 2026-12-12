@@ -328,9 +328,9 @@ class LookupTable:
         or that use a ``galsim.Interpolant``.  Also, if x_min or x_max are beyond the range
         of either tabulated function, the function will be considered to be zero there.
 
-        Also, the second function :math:`g(x)` is always approximated with linear interpolation
-        between the abscissae, even if it is a `LookupTable` with a different specified
-        interpolation.
+        When both tables use linear or spline interpolation, the integral uses both
+        interpolants and is exact to numerical precision. For other combinations, the second
+        function is approximated with linear interpolation between the abscissae.
 
         Parameters:
             g:          The function to multiply by the current function for the integral.
