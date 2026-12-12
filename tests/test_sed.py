@@ -732,6 +732,31 @@ def test_SED_calculateMagnitude():
 
 
 @timer
+def test_calculateFlux_mixed():
+    """Test the accuracy of calculateFlux when only one of sed or bp is tabulated.
+    """
+    # These tests use simple quadratic functions for the non-tabulated one.
+    # These used to be inaccurate with the old (pre v2.9) code, which assumed
+    # linear behavior between the taulated wavelengths.
+
+    # First a band that lies inside one linear SED interval.
+    # With t = (wave-600)/100, S = (1 + 0.3 t) and T = (1 - 0.2 t^2).
+    # The integral of S*T is 200 [t - 0.2/3 t^3|_-1..1 = 200 (1 - 0.2/3)
+    sed = galsim.SED(galsim.LookupTable([400., 800.], [0.4, 1.6], 'linear'), 'nm', 'fphotons')
+    bp = galsim.Bandpass(lambda w: 1 - 0.2*((w - 600.) / 100.)**2, 'nm',
+                         blue_limit=500., red_limit=700.)
+    np.testing.assert_allclose(sed.calculateFlux(bp), 200. * (1 - 0.2/3), rtol=1.e-13)
+
+    # Next a triangular bandpass with an interior knot at its peak. T = 1-|t|
+    # The SED is quadratic centered at the same wavelength. S = 1 - 0.2 t^2
+    # We also mix Angstrom and nm to make sure the unit conversion works.
+    # The integral of S*T is 2 * 100 [t - t^2/2 - 0.2 t^3/3 + 0.2 t^4/4|_0..1 = 200 (1/2 - 0.2/12)
+    bp = galsim.Bandpass(galsim.LookupTable([5000., 6000., 7000.], [0., 1., 0.], 'linear'), 'Ang')
+    sed = galsim.SED(lambda w: 1 - 0.2*((w - 600.) / 100.)**2, 'nm', 'fphotons')
+    np.testing.assert_allclose(sed.calculateFlux(bp), 200. * (0.5 - 0.2/12), rtol=1.e-13)
+
+
+@timer
 def test_redshift_calculateFlux():
     sed1 = galsim.SED(galsim.LookupTable([1,2,3,4,5], [1.1, 1.9, 1.4, 1.8, 2.0], 'linear'),
                       wave_type='nm', flux_type='fphotons')
