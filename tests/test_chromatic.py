@@ -3826,6 +3826,14 @@ def test_gauss_legendre_integrator():
     kimage = obj.drawKImage(bandpass, integrator='gausslegendre8', nx=size, ny=size, scale=dk)
     np.testing.assert_allclose(kimage.array, k_reference, atol=1.e-12, rtol=0)
 
+    # Without a suffix the rule chooses its budget from integration_relerr.
+    for relerr, n in [(1.e-6, 12), (1.e-7, 14), (1.e-4, 8), (1., 4)]:
+        source = obj.withGSParams(integration_relerr=relerr)
+        auto = source.drawKImage(bandpass, integrator='gausslegendre', nx=size, ny=size, scale=dk)
+        fixed = source.drawKImage(bandpass, integrator='gausslegendre%d' % n,
+                                  nx=size, ny=size, scale=dk)
+        np.testing.assert_array_equal(auto.array, fixed.array)
+
     # The number of nodes is required to be positive.
     assert_raises(galsim.GalSimValueError, galsim.integ.GaussLegendreIntegrator, 0)
     assert_raises(galsim.GalSimValueError, galsim.integ.GaussLegendreIntegrator, -5)

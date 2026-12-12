@@ -60,6 +60,8 @@ Performance Improvements
   bandpass is tabulated and when fast=False.
 - Switched the default ``integrator`` for chromatic drawing to use `SEDWeightedIntegrator`,
   which is much more accurate than any of the previous options.
+- Increased the accuracy of all integrated chromatic drawing (i.e. not using photon shooting)
+  to normalize the final image to have the correct flux.
 
 
 Bug Fixes
@@ -69,3 +71,5 @@ Bug Fixes
   locations in the band, which used to raise an exception.
 - Fixed a bug in chromatic photon shooting if the user supplies a `WavelengthSampler`, but
   doesn't put the PSFs in the ``photon_ops`` list.
+- Fixed an error in photon shooting an interpolated profile to correctly correlate the photon
+  wavelegnthss and positions.

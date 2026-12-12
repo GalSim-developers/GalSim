@@ -632,6 +632,9 @@ def resolve_integrator(integrator, obj, bandpass):
 
     A name such as ``'gausslegendre8'`` selects a `GaussLegendreIntegrator` with N specified
     by the suffix. Similarly, ``'sedweighted8'`` selects an `SEDWeightedIntegrator` with N=8.
+    Without a suffix, the node budget is 12 for ``'gausslegendre'`` or 8 for ``'sedweighted'``
+    at the default ``integration_relerr``. Each decade tighter adds two nodes and each decade
+    looser removes two, rounding up to a whole node with a minimum budget of 4.
 
     Parameters:
         integrator:     An existing `ChromaticIntegrator` or one of the rule names above.
@@ -645,10 +648,19 @@ def resolve_integrator(integrator, obj, bandpass):
     from .utilities import combine_wave_list
 
     if isinstance(integrator, str):
-        if integrator == 'sedweighted':
+        # GaussLegendre or SEDWeighted
+        match = re.fullmatch(r'(gausslegendre|sedweighted)([0-9]*)', integrator)
+        if match:
+            name, suffix = match.groups()
+            if name == 'sedweighted':
+                rule, default_n = SEDWeightedIntegrator, 8
+            else:
+                rule, default_n = GaussLegendreIntegrator, 12
+            if suffix:
+                return rule(N=int(suffix))
             decades = (np.log10(GSParams.default.integration_relerr) -
                        np.log10(obj.gsparams.integration_relerr))
-            return SEDWeightedIntegrator(max(4, 8 + int(np.ceil(2 * decades))))
+            return rule(max(4, default_n + int(np.ceil(2 * decades))))
 
         # Sample or Uniform:
         if integrator in _INTEGRATION_RULES:
@@ -658,15 +670,6 @@ def resolve_integrator(integrator, obj, bandpass):
                 return SampleIntegrator(rule)
             else:
                 return UniformIntegrator(rule)
-
-        # GaussLegendre:
-        match = re.fullmatch(r'gausslegendre([0-9]+)', integrator)
-        if match:
-            return GaussLegendreIntegrator(int(match.group(1)))
-
-        match = re.fullmatch(r'sedweighted([0-9]+)', integrator)
-        if match:
-            return SEDWeightedIntegrator(int(match.group(1)))
 
         # Other strings are invalid.
         raise GalSimValueError("Unrecognized integration rule", integrator,
