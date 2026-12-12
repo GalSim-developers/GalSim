@@ -834,38 +834,35 @@ class SED:
                                        "range for this SED.",
                                        (bandpass.blue_limit, bandpass.red_limit),
                                        self.blue_limit, self.red_limit)
-            if len(self.wave_list) == 0 or len(bandpass.wave_list) == 0:
-                return self._calculate_flux_mixed(bandpass)
-            if self.fast and isinstance(self._fast_spec, LookupTable):
-                wf = 1./(1.+self.redshift) / bandpass.wave_factor
-                ff = 1./bandpass.wave_factor
+            if self.fast:
+                table = self._fast_spec
+                wave_factor = flux_factor = 1.
+            elif self.flux_type == 'fphotons':
+                table = self._spec
+                wave_factor = self.wave_factor
+                flux_factor = self.flux_factor
+            else:
+                table = None
+            if all(isinstance(t, LookupTable) and isinstance(t.interpolant, str)
+                   and not t.x_log and not t.f_log for t in (table, bandpass._tp)):
+                wf = wave_factor / ((1.+self.redshift) * bandpass.wave_factor)
                 wmin = max(self.blue_limit, bandpass.blue_limit) * bandpass.wave_factor
                 wmax = min(self.red_limit, bandpass.red_limit) * bandpass.wave_factor
-                return self._fast_spec.integrate_product(bandpass._tp, wmin, wmax, wf) * ff
+                ff = flux_factor / bandpass.wave_factor
+                return table.integrate_product(bandpass._tp, wmin, wmax, wf) * ff
             else:
-                w, _, _ = utilities.combine_wave_list(self, bandpass)
-                if not self.fast and self.flux_type != 'fphotons':
-                    # When not fast, the SED definition is not linear between the wave_list
-                    # points, so this can be slightly inaccurate if the waves are too far apart.
-                    # Add in 100 uniformly spaced points to achieve relative accurace ~few e-6.
-                    w = utilities.merge_sorted([w, np.linspace(w[0], w[-1], 100)])
-                interpolant = (bandpass._tp.interpolant if hasattr(bandpass._tp, 'interpolant')
-                                else 'linear')
-                return _LookupTable(w, bandpass(w), interpolant).integrate_product(self)
+                # Use Gauss-Legendre integration with 8 knots in each wavelength interval.
+                # This exactly integrates up to 15th order polynomials on each interval, which
+                # should be more than plenty for the kind of smooth functions that might be used
+                # as an untabulated Bandpass or SED or when the SED has different flux_type.
+                edges, _, _ = utilities.combine_wave_list(self, bandpass)
+                half_width = 0.5 * np.diff(edges)
+                waves = edges[:-1, None] + half_width[:, None] * (1 + self._flux_nodes)
+                samples = (self(waves.ravel()) * bandpass(waves.ravel())).reshape(waves.shape)
+                return np.sum(half_width * np.sum(samples * self._flux_weights, axis=1))
         else:
             return integ.int1d(lambda w: bandpass(w)*self(w),
                                bandpass.blue_limit, bandpass.red_limit)
-
-    def _calculate_flux_mixed(self, bandpass):
-        # Use Gauss-Legendre integration with 8 knots in each wavelength interval.
-        # This exactly integrates up to 15th order polynomials on each interval, which
-        # should be more than plenty for the kind of smooth functions that might be used
-        # as an untabulated Bandpass or SED.
-        edges, _, _ = utilities.combine_wave_list(self, bandpass)
-        half_width = 0.5 * np.diff(edges)
-        waves = edges[:-1, None] + half_width[:, None] * (1 + self._flux_nodes)
-        samples = (self(waves.ravel()) * bandpass(waves.ravel())).reshape(waves.shape)
-        return np.sum(half_width * np.sum(samples * self._flux_weights, axis=1))
 
     def calculateMagnitude(self, bandpass):
         """Return the `SED` magnitude through a `Bandpass` ``bandpass``.
