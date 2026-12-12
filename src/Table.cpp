@@ -229,6 +229,7 @@ namespace galsim {
         virtual int find(double a) const = 0;
         virtual double lookup(double a) const = 0;
         virtual double interp(double a, int i) const = 0;
+        virtual bool isSpline() const { return false; }
         virtual void interpMany(const double* argvec, double* valvec, int N) const = 0;
         virtual double integrate(double xmin, double max) const = 0;
         virtual double integrateProduct(const Table::TableImpl& g,
@@ -355,6 +356,8 @@ namespace galsim {
             int i = find(xx1);
             int j = g.find(x1);
 
+            const Table::TableImpl* spline = g.isSpline() ? &g : 0;
+
             double f1 = interp(xx1, i);
             double g1 = g.interp(x1, j);
             double x2 = g.getArg(j);
@@ -371,7 +374,7 @@ namespace galsim {
             double ans = 0.;
             while (x2 < xmax) {
                 double step = static_cast<const T*>(this)->integ_prod_step(
-                    x1,f1,x2,f2,i,xfact,g1,g2);
+                    x1,f1,x2,f2,i,xfact,g1,g2,spline,j);
                 xdbg<<"integration step ("<<x1<<" .. "<<x2<<") = "<<step<<std::endl;
                 ans += step;
                 xdbg<<"ans = "<<ans<<std::endl;
@@ -399,7 +402,8 @@ namespace galsim {
             xx2 = x2 * xfact;
             f2 = interp(xx2, i);
             g2 = g.interp(x2, j);
-            double step = static_cast<const T*>(this)->integ_prod_step(x1,f1,x2,f2,i,xfact,g1,g2);
+            double step = static_cast<const T*>(this)->integ_prod_step(
+                x1,f1,x2,f2,i,xfact,g1,g2,spline,j);
             xdbg<<"integration step ("<<x1<<" .. "<<x2<<") = "<<step<<std::endl;
             ans += step;
             dbg<<"final ans = "<<ans<<std::endl;
@@ -420,9 +424,33 @@ namespace galsim {
         double integ_step_full(double x1, double f1, double x2, double f2, int i) const {
             return integ_step(x1,f1,x2,f2,i);
         }
-        double integ_prod_step(double x1, double f1, double x2, double f2, int i, double xfact,
-                               double g1, double g2) const {
-            return static_cast<const T*>(this)->integ_prod_step(x1,f1,x2,f2,i,xfact,g1,g2);
+        double lobatto_prod_step(double x1, double f1, double x2, double f2, int i, double xfact,
+                                 double g1, double g2, const Table::TableImpl* spline, int j) const {
+            // Between consecutive knots the product has degree at most six. Five-point
+            // Gauss-Lobatto is exact through degree seven and reuses both endpoint values.
+            // We use this method for linear*spline, spline*linear, and spline*spline.
+            double half = 0.5 * (x2-x1);
+            double mid = x1 + half;
+            const double node = std::sqrt(3./7.);
+            double offset = node * half;
+            double left = mid - offset;
+            double right = mid + offset;
+            double gleft, gmid, gright;
+            if (spline) {
+                gleft = spline->interp(left,j);
+                gmid = spline->interp(mid,j);
+                gright = spline->interp(right,j);
+            } else {
+                // The second factor is represented by its linear interpolant on this interval.
+                gmid = 0.5 * (g1+g2);
+                double delta = 0.5 * node * (g2-g1);
+                gleft = gmid - delta;
+                gright = gmid + delta;
+            }
+            double pleft = interp(left*xfact,i) * gleft;
+            double pmid = interp(mid*xfact,i) * gmid;
+            double pright = interp(right*xfact,i) * gright;
+            return half * ((f1*g1 + f2*g2) / 10. + (32./45.) * pmid + (49./90.) * (pleft+pright));
         }
     };
 
@@ -444,7 +472,7 @@ namespace galsim {
         // No special handling needed for first or last.
 
         double integ_prod_step(double x1, double f1, double x2, double f2, int i, double xfact,
-                               double g1, double g2) const {
+                               double g1, double g2, const Table::TableImpl*, int) const {
             return 0.5 * f1 * (g1+g2) * (x2-x1);
         }
     };
@@ -464,7 +492,7 @@ namespace galsim {
         // No special handling needed for first or last.
 
         double integ_prod_step(double x1, double f1, double x2, double f2, int i, double xfact,
-                               double g1, double g2) const {
+                               double g1, double g2, const Table::TableImpl*, int) const {
             return 0.5 * f2 * (g1+g2) * (x2-x1);
         }
     };
@@ -513,7 +541,7 @@ namespace galsim {
         }
 
         double integ_prod_step(double x1, double f1, double x2, double f2, int i, double xfact,
-                               double g1, double g2) const {
+                               double g1, double g2, const Table::TableImpl*, int) const {
             double x0 = _args[i-1] / xfact;
             double x3 = _args[i] / xfact;
             double xm = 0.5 * (x0+x3);
@@ -544,14 +572,16 @@ namespace galsim {
         // No special handling needed for first or last.
 
         double integ_prod_step(double x1, double f1, double x2, double f2, int i, double xfact,
-                               double g1, double g2) const {
-            return (1./6.) * (x2-x1) * (f1*(2.*g1 + g2) + f2*(g1 + 2.*g2));
+                               double g1, double g2, const Table::TableImpl* spline, int j) const {
+            if (spline) return lobatto_prod_step(x1,f1,x2,f2,i,xfact,g1,g2,spline,j);
+            else return (1./6.) * (x2-x1) * (f1*(2.*g1 + g2) + f2*(g1 + 2.*g2));
         }
     };
 
 
     class TSpline : public TCRTP<TSpline> {
     public:
+        bool isSpline() const override { return true; }
         TSpline(const double* args, const double* vals, int N) :
             TCRTP<TSpline>::TCRTP(args, vals, N)
         {
@@ -613,17 +643,8 @@ namespace galsim {
         }
 
         double integ_prod_step(double x1, double f1, double x2, double f2, int i, double xfact,
-                               double g1, double g2) const {
-            double h = x2-x1;
-            double h3 = h*h*h;
-            double x0 = _args[i-1] / xfact;
-            double x3 = _args[i] / xfact;
-            double z1 = x1*g2 + x2*g1 + (15*x3 - 8*(x1+x2)) * (g1+g2);
-            double z2 = x1*g1 + x2*g2 + (7*(x1+x2) - 15*x0) * (g1+g2);
-
-            double step = (1./6.) * h * (f1*(2.*g1 + g2) + f2*(g1 + 2.*g2));
-            step -= (1./360.) * (_y2[i-1] * z1 + _y2[i] * z2) * h3 * xfact * xfact / (x3-x0);
-            return step;
+                               double g1, double g2, const Table::TableImpl* spline, int j) const {
+            return lobatto_prod_step(x1,f1,x2,f2,i,xfact,g1,g2,spline,j);
         }
 
     private:
@@ -721,7 +742,7 @@ namespace galsim {
             throw std::runtime_error("integration not implemented for gsinterp Tables");
         }
         double integ_prod_step(double x1, double f1, double x2, double f2, int i, double xfact,
-                               double g1, double g2) const {
+                               double g1, double g2, const Table::TableImpl*, int) const {
             throw std::runtime_error("integration not implemented for gsinterp Tables");
         }
 

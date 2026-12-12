@@ -1163,6 +1163,7 @@ def test_integrate_product():
         print('func = ',repr(func))
         for g in g_functions:
             #print('g = ',repr(g))
+            use_table = isinstance(g, galsim.LookupTable) and func.interpolant in ('linear', 'spline')
             for xfact in [1, 1.25, 0.9]:
                 #print('xfact = ',xfact)
                 for x_min in [None, func.x_min/xfact, func.x_min/xfact+1, func.x_min/xfact-1]:
@@ -1189,14 +1190,14 @@ def test_integrate_product():
                         if xmin >= xmax:
                             np.testing.assert_allclose(func_ans, 0, atol=1.e-12)
                             continue
-                        x2 = np.union1d(x2, [xmin, xmax])
-                        gf2 = g(x2)
-                        if isinstance(gf2, float): gf2 = gf2 * np.ones(len(x2))
-                        g2 = galsim.LookupTable(x2, gf2, 'linear')
-
                         # Do the integral using trapz with fine x spacing.
                         x = np.linspace(xmin, xmax, 10000)
-                        fg = func(x*xfact) * g2(x)
+                        if use_table:
+                            gx = g(x)
+                        else:
+                            x2 = np.union1d(x2, [xmin, xmax])
+                            gx = np.interp(x, x2, np.broadcast_to(g(x2), x2.shape))
+                        fg = func(x*xfact) * gx
                         np_ans = np_trapz(fg,x)
                         #print('integrate range %s..%s = %s  %s'%(xmin,xmax,func_ans,np_ans))
                         if func.interpolant in ['linear', 'spline']:

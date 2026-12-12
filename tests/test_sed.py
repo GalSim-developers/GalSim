@@ -757,6 +757,31 @@ def test_calculateFlux_mixed():
 
 
 @timer
+def test_calculateFlux_spline_bandpass():
+    """Test the accuracy of calculateFlux when the bandpass is a spline.
+    """
+    # Use a very simple spline Bandpass with a simple SED using both linear and spline.
+    # calculateFlux uses the code in LookupTable, which should be able to integrate these
+    # exactly to numerical precision.
+
+    # First a flat SED and a three-point spline bandpass.
+    # With t = (wave-600)/100, S = 1 and T = 1 - (3t^2 - |t|^3)/2
+    # The mean throughput is [t - 1/2 t^3 + 1/8 t^4|_0..1 = 5/8
+    waves = [500., 600., 700.]
+    flat_sed = galsim.SED(galsim.LookupTable(waves, [1., 1., 1.], 'linear'), 'nm', 'fphotons')
+    spline = galsim.LookupTable(waves, [0., 1., 0.], 'spline')
+    spline_bp = galsim.Bandpass(spline, 'nm')
+    np.testing.assert_allclose(flat_sed.calculateFlux(spline_bp), 200. * 5/8, rtol=1.e-14)
+
+    # With the same spline for the SED, the mean value of S*T is
+    # int_0..1 (1 - 3t^2 + t^3 + 9t^4/4 - 3t^5/2 + t^6/4) dt
+    # = [t - t^3 + 1/4 t^4 + 9/20 t^5 - 1/4 t^6 + 1/28 t^7|_0..1 = (9/20 + 1/28)
+    spline_sed = galsim.SED(spline, 'nm', 'fphotons')
+    np.testing.assert_allclose(spline_sed.calculateFlux(spline_bp),
+                               200. * (9/20 + 1/28), rtol=1.e-14)
+
+
+@timer
 def test_redshift_calculateFlux():
     sed1 = galsim.SED(galsim.LookupTable([1,2,3,4,5], [1.1, 1.9, 1.4, 1.8, 2.0], 'linear'),
                       wave_type='nm', flux_type='fphotons')
@@ -826,8 +851,8 @@ def test_redshift_calculateFlux():
     print('z=1 disk in HST V band: flux = ',flux1, t2-t1)
 
     # Regression tests
-    np.testing.assert_allclose(flux0, 3.023368e+15, rtol=1.e-4)
-    np.testing.assert_allclose(flux1, 4.303569e+14, rtol=1.e-4)
+    np.testing.assert_allclose(flux0, 3.021888e+15, rtol=1.e-4)
+    np.testing.assert_allclose(flux1, 4.301411e+14, rtol=1.e-4)
 
 
 @timer
