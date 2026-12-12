@@ -422,7 +422,7 @@ class ChromaticObject:
         """
         return self.sed.dimensionless
 
-    def integratedProfile(self, integrator, bandpass, *, gsparams, flux_ratio=None):
+    def integratedProfile(self, integrator, bandpass, *, flux_ratio=None):
         """Construct the integrated profile over the given bandpass.
 
         It uses the wavelengths and weights from the provided integrator.
@@ -430,14 +430,12 @@ class ChromaticObject:
         Parameters:
             integrator: A `galsim.integ.ChromaticIntegrator` with a wavelength quadrature rule.
             bandpass:   The bandpass through which to integrate the object.
-            gsparams:   `GSParams` for the returned profile. Objects using stored interpolated
-                        images use their own `GSParams`.
             flux_ratio: Additional scalar or wavelength-dependent factor to apply to the flux.
                         [default: None]
         """
         obj = self if flux_ratio is None else self * flux_ratio
         profiles = list(obj._weighted_profiles(integrator, bandpass))
-        return Add(profiles, gsparams=gsparams)
+        return Add(profiles, gsparams=self.gsparams)
 
     def _weighted_profiles(self, integrator, bandpass):
         # Returns an iterator, rather than instantiated all of the profiles directly,
@@ -546,7 +544,7 @@ class ChromaticObject:
         if ops:
             kwargs['photon_ops'] = [*ops, *existing]
 
-    def drawImage(self, bandpass, image=None, integrator='quadratic', *,
+    def drawImage(self, bandpass, image=None, integrator='sedweighted', *,
                   integrate_images=False, **kwargs):
         """Base implementation for drawing an image of a `ChromaticObject`.
 
@@ -558,43 +556,39 @@ class ChromaticObject:
         brightness profile multiplied by the throughput of ``bandpass``, over the wavelength
         interval indicated by ``bandpass``.
 
-        Several integrators are available in galsim.integ to do this integration when using the
-        first method (non-interpolated integration).  By default, `galsim.integ.SampleIntegrator`
-        will be used if either ``bandpass.wave_list`` or ``self.wave_list`` have len() > 0.
+        The default integrator, 'sedweighted', chooses the wavelengths to use for its
+        integration nodes based on the SED and bandpass.
+        This integrator is very accurate for any profile that varies smoothly with wavelength,
+        even when the SED and/or bandpass have sharp features.
 
-        If lengths of both are zero, which may happen if both the bandpass throughput and the SED
-        associated with ``self`` are analytic python functions for example, then
-        `galsim.integ.UniformIntegrator` will be used instead.  This latter case by default will
-        evaluate the integrand at 250 equally-spaced wavelengths between ``bandpass.blue_limit``
-        and ``bandpass.red_limit``.
+        For the default ``GSParams.integration_relerr=1.e-6``, it will use 8 wavelength nodes
+        for drawing the profile. Each decade drop in ``integration_relerr`` adds two additional
+        nodes; higher values reduce the number of nodes to a minimum of 4. This is an extremely
+        rough heuristic; profiles with extreme variation with respect to wavelength may not meet
+        this accuracy target.
 
-        By default, the above two integrators will use the ``rule`` `galsim.integ.quadRule`
-        for integration.  The midpoint rule for integration can be specified instead by passing an
-        integrator that has been initialized with the ``rule`` set to `galsim.integ.midptRule`.
-        When creating a `UniformIntegrator`, the number of intervals ``N`` is also an argument.
-        For example::
+        You can also specify the number of nodes explicitly by creating an
+        `SEDWeightedIntegrator` instance and passing that as ``integrator`::
 
-            >>> integrator = galsim.integ.UniformIntegrator(rule=galsim.integ.midptRule, N=100)
+            >>> integrator = galsim.integ.SEDWeightedIntegrator(N=12)
             >>> image = chromatic_obj.drawImage(bandpass, integrator=integrator)
 
-        You can also choose to use Gauss-Legendre integration with a fixed number of nodes
-        using the `GaussLegendreIntegrator`::
-
-            >>> integrator = galsim.integ.GaussLegendreIntegrator(N=8)
-            >>> image = chromatic_obj.drawImage(bandpass, integrator=integrator)
-
-        You can also use a shorthand name for the above integrators by passing a string:
+        Likewise, you can use one of the other available `ChromaticIntegrator` subclasses
+        this way. You can also use one of the following shorthand names:
 
         ``'midpoint'``
-            Either SampleIntegrator or UniformIntegrator with `midptRule`.
+            Either `SampleIntegrator` or `UniformIntegrator` with `midptRule`.
         ``'trapezoidal'``
-            Either SampleIntegrator or UniformIntegrator with `trapzRule`.
+            Either `SampleIntegrator` or `UniformIntegrator` with `trapzRule`.
         ``'quadratic'``
-            Either SampleIntegrator or UniformIntegrator with `quadRule`.
+            Either `SampleIntegrator` or `UniformIntegrator` with `quadRule`.
         ``'gausslegendreN'``
-            GaussLegendreIntegrator with N nodes.
+            `GaussLegendreIntegrator` with N nodes.
         ``'sedweightedN'``
-            SEDWeightedIntegrator with up to N nodes.
+            `SEDWeightedIntegrator` with N nodes.
+
+        If you leave off the integer suffix for 'sedweighted', the number of nodes will be
+        calculated automatically using the heuristic described above.
 
         Finally, this method uses a cache to avoid recomputing the integral over the product of
         the bandpass and object SED when possible (i.e., for separable profiles).  Because the
@@ -610,7 +604,7 @@ class ChromaticObject:
                             for details.)  [default: None]
             integrator:     When doing the exact evaluation of the profile, this argument should
                             be a `galsim.integ.ChromaticIntegrator`, or a string (see above).
-                            [default: 'quadratic']
+                            [default: 'sedweighted']
             integrate_images: Do the integration by drawing images at each wavelength rather
                             than summing the profiles at each wavelength and drawing once.
                             This is mostly a speed/memory tradeoff. If the profiles are memory
@@ -632,7 +626,7 @@ class ChromaticObject:
         if self.separable:
             return self._draw_separable(bandpass, image, kwargs, doK=False)
 
-        # Note to developers, if we get to this point, then the implementaion is to integrate
+        # Note to developers, if we get to this point, then the implementation is to integrate
         # the profile as a function of wavelength.  This is quite slow.
         # Moreover, for method=phot, it cannot implement some features like save_photons=True.
         # The guards to avoid this happening for method=phot are mostly in the drawImage methods
@@ -645,7 +639,7 @@ class ChromaticObject:
         if integrate_images:
             image = self._draw_samples(integrator, bandpass, image, kwargs, doK=False)
         else:
-            prof = self.integratedProfile(integrator, bandpass, gsparams=self.gsparams)
+            prof = self.integratedProfile(integrator, bandpass)
             image = prof.drawImage(image=image, **kwargs)
 
         # Store the last bandpass and wcs in case needed for correlated noise.
@@ -653,7 +647,7 @@ class ChromaticObject:
         self._last_wcs = image.wcs
         return image
 
-    def drawKImage(self, bandpass, image=None, integrator='quadratic', *,
+    def drawKImage(self, bandpass, image=None, integrator='sedweighted', *,
                    integrate_images=False, **kwargs):
         """Base implementation for drawing the Fourier transform of a `ChromaticObject`.
 
@@ -672,7 +666,7 @@ class ChromaticObject:
                         [default: None]
             integrator: When doing the exact evaluation of the profile, this argument should
                         be a `galsim.integ.ChromaticIntegrator`, or a string (see `drawImage`
-                        for options).  [default: 'quadratic']
+                        for options).  [default: 'sedweighted']
             integrate_images: Do the integration by drawing images at each wavelength rather
                         than summing the profiles at each wavelength and drawing once.
                         [default: False]
@@ -691,7 +685,7 @@ class ChromaticObject:
         if integrate_images:
             return self._draw_samples(integrator, bandpass, image, kwargs, doK=True)
         else:
-            prof = self.integratedProfile(integrator, bandpass, gsparams=self.gsparams)
+            prof = self.integratedProfile(integrator, bandpass)
             return prof.drawKImage(image=image, **kwargs)
 
     def evaluateAtWavelength(self, wave):
@@ -1335,7 +1329,7 @@ class InterpolatedChromaticObject(ChromaticObject):
 
         # Don't interpolate an interpolation.  Go back to the original.
         self.deinterpolated = original.deinterpolated
-    
+
     @classmethod
     def from_images(self, images, waves, _force_stepk = None, _force_maxk = None, **kwargs):
         """
@@ -1346,7 +1340,7 @@ class InterpolatedChromaticObject(ChromaticObject):
         from the normal use of this class using chromatic objects whose stepk and maxk are wavelength-dependent. To avoid sanity checks
         from method initialization, such as wavelength sorting, pixel scale and image dimensions compatibility, simply call the function
         InterpolatedChromaticObject._from_images directly.
-        
+
         Parameters:
             images:          list of Galsim Image objects to use as interpolated images. All images must have the same pixel scale and image
                              dimensions.
@@ -1358,7 +1352,7 @@ class InterpolatedChromaticObject(ChromaticObject):
 
         Returns:
             An InterpolatedChromaticObject intialized from input images.
-        """ 
+        """
         # check that all images have PixelScale wcs, the same pixel scale and image dimensions.
         if images[0].wcs is None or not images[0].wcs._isPixelScale:
             raise GalSimValueError("images must have a pixel scale wcs.", images[0].wcs )
@@ -1366,7 +1360,7 @@ class InterpolatedChromaticObject(ChromaticObject):
         img_dims = images[0].array.shape
         for img in images[1:]:
             if img.scale != pix_scale:
-                raise GalSimValueError("Cannot interpolate images with different pixel scales.",img.scale,  pix_scale )                         
+                raise GalSimValueError("Cannot interpolate images with different pixel scales.",img.scale,  pix_scale )
             if img.array.shape != img_dims:
                 raise GalSimValueError("Cannot interpolate images with different image dimensions.",  img.array.shape , img_dims)
         # sort wavelengths and apply sorting to image list
@@ -1374,14 +1368,14 @@ class InterpolatedChromaticObject(ChromaticObject):
         sorted_waves = np.array(waves)[sorted_indices]
         sorted_images = [images[i] for i in sorted_indices]
         return self._from_images(sorted_images, sorted_waves, _force_stepk = _force_stepk, _force_maxk = _force_maxk, **kwargs)
-        
+
     @classmethod
     def _from_images(cls, images, waves, _force_stepk = None, _force_maxk = None, **kwargs):
         """
         Equivalent to InterpolatedChromaticObject.from_images, but without the sanity checks.
         Also, the waves must be given in sorted order.
         """
-        obj = cls.__new__(cls)  # Does not call __init__ 
+        obj = cls.__new__(cls)  # Does not call __init__
         # use_exact_sed set to false as input images won't have sed available. Ovsersample factor not relevant here, set to 1.0
         obj.oversample = 1.0
         obj.use_exact_sed = False
@@ -1389,10 +1383,10 @@ class InterpolatedChromaticObject(ChromaticObject):
         obj.interpolated = True
         # image properties
         obj.waves = np.array(waves)
-        pix_scale = images[0].scale 
+        pix_scale = images[0].scale
         img_dims = images[0].array.shape
         n_img = len(images)
-        
+
         stepk = np.zeros(n_img)
         maxk =  np.zeros(n_img)
         mean_stepk, mean_maxk = 0.0, 0.0
@@ -1413,18 +1407,18 @@ class InterpolatedChromaticObject(ChromaticObject):
         obj.deinterpolated = InterpolatedImage(avg_img, _force_stepk = mean_stepk, _force_maxk= mean_maxk,  **kwargs)
         stepk[:] = obj.deinterpolated._stepk
         maxk[:] = obj.deinterpolated._maxk
-        
+
         # if stepk and maxk are provided as arguments, overwrite default from average profile
         if _force_stepk is not None:
             stepk[:] = _force_stepk
         if _force_maxk is not None:
             maxk[:] = _force_maxk
-        
+
         # set ims and objs manually using the input images
         obj.ims = images
         obj.objs = np.array([InterpolatedImage(images[i], _force_stepk=stepk[i], _force_maxk=maxk[i], **kwargs) for i in range(n_img) ])
         return obj
-             
+
 
     @property
     def sed(self):
@@ -1608,7 +1602,7 @@ class InterpolatedChromaticObject(ChromaticObject):
             temp.scaleFlux(len(temp)/len(photons))
             photons._copyFrom(temp, use, slice(None))
 
-    def integratedProfile(self, integrator, bandpass, *, gsparams, flux_ratio=None):
+    def integratedProfile(self, integrator, bandpass, *, flux_ratio=None):
         """Integrate an `InterpolatedChromaticObject` on its stored image grid.
 
         An optional scalar or wavelength-dependent flux factor can be included in the integral.
@@ -1677,7 +1671,7 @@ class InterpolatedChromaticObject(ChromaticObject):
 
         return im_weights
 
-    def drawImage(self, bandpass, image=None, integrator='quadratic', *,
+    def drawImage(self, bandpass, image=None, integrator='sedweighted', *,
                   integrate_images=False, **kwargs):
         """Draw an image as seen through a particular bandpass using the stored interpolated
         images at the specified wavelengths.
@@ -1691,7 +1685,7 @@ class InterpolatedChromaticObject(ChromaticObject):
             image:          Optionally, the `Image` to draw onto.  (See `GSObject.drawImage`
                             for details.)  [default: None]
             integrator:     The integration algorithm to use, as for `ChromaticObject.drawImage`.
-                            [default: 'quadratic']
+                            [default: 'sedweighted']
             integrate_images: This option is ignored for InterpolatedChromaticObject.
                             [default: False]
             **kwargs:       For all other kwarg options, see `GSObject.drawImage`.
@@ -1703,7 +1697,7 @@ class InterpolatedChromaticObject(ChromaticObject):
             raise GalSimSEDError("Can only draw ChromaticObjects with spectral SEDs.", self.sed)
 
         integrator = integ.resolve_integrator(integrator, self, bandpass)
-        prof = self.integratedProfile(integrator, bandpass, gsparams=self.gsparams)
+        prof = self.integratedProfile(integrator, bandpass)
         if image is not None:
             image, _, _ = self.setupImage(bandpass, image, kwargs.copy())
         self._add_photon_ops(kwargs, bandpass=bandpass)
@@ -2236,21 +2230,19 @@ class ChromaticTransformation(ChromaticObject):
 
         return ChromaticTransformationPhotonOp(self)
 
-    def integratedProfile(self, integrator, bandpass, *, gsparams, flux_ratio=None):
+    def integratedProfile(self, integrator, bandpass, *, flux_ratio=None):
         # Preserve access to the original object's stored images through an achromatic transform.
         if self.interpolated and not self.chromatic and self._redshift is None:
             flux_ratio = self._flux_ratio if flux_ratio is None else flux_ratio * self._flux_ratio
-            prof = self.original.integratedProfile(integrator, bandpass, gsparams=gsparams,
-                                                   flux_ratio=flux_ratio)
+            prof = self.original.integratedProfile(integrator, bandpass, flux_ratio=flux_ratio)
             return transform.Transform(prof, jac=self._jac, offset=_PositionD(*self._offset),
                                        gsparams=self._gsparams,
                                        propagate_gsparams=self._propagate_gsparams)
         else:
             # Otherwise, use the more general implementation in ChromaticObject.
-            return super().integratedProfile(integrator, bandpass, gsparams=gsparams,
-                                             flux_ratio=flux_ratio)
+            return super().integratedProfile(integrator, bandpass, flux_ratio=flux_ratio)
 
-    def drawImage(self, bandpass, image=None, integrator='quadratic', *,
+    def drawImage(self, bandpass, image=None, integrator='sedweighted', *,
                   integrate_images=False, **kwargs):
         """
         See `ChromaticObject.drawImage` for a full description.
@@ -2264,7 +2256,7 @@ class ChromaticTransformation(ChromaticObject):
             image:          Optionally, the `Image` to draw onto.  (See `GSObject.drawImage`
                             for details.)  [default: None]
             integrator:     The integration algorithm to use, as for `ChromaticObject.drawImage`.
-                            [default: 'quadratic']
+                            [default: 'sedweighted']
             integrate_images: Do the integration by drawing images at each wavelength rather
                             than summing the profiles at each wavelength and drawing once.
                             [default: False]
@@ -2290,7 +2282,7 @@ class ChromaticTransformation(ChromaticObject):
             # new wavelengths. The implementation below would be both inefficient and inaccurate
             # compared to using the interpolation wavelengths.
             integrator = integ.resolve_integrator(integrator, self, bandpass)
-            prof = self.integratedProfile(integrator, bandpass, gsparams=self.gsparams)
+            prof = self.integratedProfile(integrator, bandpass)
             self._add_photon_ops(kwargs, bandpass=bandpass)
             image = prof.drawImage(image=image, **kwargs)
         elif phot:
@@ -2442,7 +2434,7 @@ class SimpleChromaticTransformation(ChromaticTransformation):
         flux_ratio = self._flux_ratio(wave)
         photons.flux *= flux_ratio
 
-    def drawImage(self, bandpass, image=None, integrator='quadratic', **kwargs):
+    def drawImage(self, bandpass, image=None, integrator='sedweighted', **kwargs):
         """
         See `ChromaticObject.drawImage` for a full description.
 
@@ -2452,7 +2444,7 @@ class SimpleChromaticTransformation(ChromaticTransformation):
             image:          Optionally, the `Image` to draw onto.  (See `GSObject.drawImage`
                             for details.)  [default: None]
             integrator:     The integration algorithm to use, as for `ChromaticObject.drawImage`.
-                            [default: 'quadratic']
+                            [default: 'sedweighted']
             **kwargs:       For all other kwarg options, see `GSObject.drawImage`.
 
         Returns:
@@ -2677,7 +2669,7 @@ class ChromaticSum(ChromaticObject):
             obj._shoot(temp, rng)
             photons._copyFrom(temp, use, slice(None))
 
-    def drawImage(self, bandpass, image=None, integrator='quadratic', **kwargs):
+    def drawImage(self, bandpass, image=None, integrator='sedweighted', **kwargs):
         """Slightly optimized draw method for `ChromaticSum` instances.
 
         Draws each summand individually and add resulting images together.  This might waste time if
@@ -2693,7 +2685,7 @@ class ChromaticSum(ChromaticObject):
             image:          Optionally, the `Image` to draw onto.  (See `GSObject.drawImage`
                             for details.)  [default: None]
             integrator:     The integration algorithm to use, as for `ChromaticObject.drawImage`.
-                            [default: 'quadratic']
+                            [default: 'sedweighted']
             **kwargs:       For all other kwarg options, see `GSObject.drawImage`.
 
         Returns:
@@ -2947,9 +2939,9 @@ class ChromaticConvolution(ChromaticObject):
 
     @staticmethod
     @utilities.LRU_Cache(maxsize=10)
-    def _effective_prof(obj, bandpass, iimult, integrator, gsparams):
+    def _effective_prof(obj, bandpass, iimult, integrator):
         integrator = integ.resolve_integrator(integrator, obj, bandpass)
-        profile = obj.integratedProfile(integrator, bandpass, gsparams=gsparams)
+        profile = obj.integratedProfile(integrator, bandpass)
         if iimult is None:
             return profile
 
@@ -3029,7 +3021,7 @@ class ChromaticConvolution(ChromaticObject):
     def _shoot(self, photons, rng):
         raise GalSimNotImplementedError("ChromaticConvolution cannot be used as a PhotonOp")
 
-    def drawImage(self, bandpass, image=None, integrator='quadratic', iimult=1, *,
+    def drawImage(self, bandpass, image=None, integrator='sedweighted', iimult=1, *,
                   integrate_images=False, **kwargs):
         """Optimized draw method for the `ChromaticConvolution` class.
 
@@ -3050,7 +3042,7 @@ class ChromaticConvolution(ChromaticObject):
             image:          Optionally, the `Image` to draw onto.  (See `GSObject.drawImage`
                             for details.)  [default: None]
             integrator:     The integration algorithm to use, as for `ChromaticObject.drawImage`.
-                            [default: 'quadratic']
+                            [default: 'sedweighted']
             iimult:         Oversample any intermediate `InterpolatedImage` created to hold
                             effective profiles by this amount. Set this to``None`` to disable
                             this approximation, which is more accurate but may be significantly
@@ -3207,8 +3199,9 @@ class ChromaticConvolution(ChromaticObject):
 
         # Collapse inseparable profiles and chromatic normalizations into one effective profile
         # Note that at this point, insep_obj.sed should *not* be None.
+        insep_obj = insep_obj.withGSParams(self.gsparams)
         effective_prof = ChromaticConvolution._effective_prof(
-                insep_obj, bandpass, iimult, integrator, self._gsparams)
+                insep_obj, bandpass, iimult, integrator)
 
         # Append effective profile to separable profiles (which should all be GSObjects)
         sep_profs.append(effective_prof)

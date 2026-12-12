@@ -641,9 +641,15 @@ def resolve_integrator(integrator, obj, bandpass):
     Returns:
         A `ChromaticIntegrator`. An integrator supplied directly is returned as given.
     """
+    from .gsparams import GSParams
     from .utilities import combine_wave_list
 
     if isinstance(integrator, str):
+        if integrator == 'sedweighted':
+            decades = (np.log10(GSParams.default.integration_relerr) -
+                       np.log10(obj.gsparams.integration_relerr))
+            return SEDWeightedIntegrator(max(4, 8 + int(np.ceil(2 * decades))))
+
         # Sample or Uniform:
         if integrator in _INTEGRATION_RULES:
             rule = _INTEGRATION_RULES[integrator]
