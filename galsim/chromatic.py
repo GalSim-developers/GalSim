@@ -589,6 +589,8 @@ class ChromaticObject:
 
         If you leave off the integer suffix for 'sedweighted', the number of nodes will be
         calculated automatically using the heuristic described above.
+        The same is true for ``'gausslegendre'``, except it starts at 12 nodes at the
+        default tolerance.
 
         Finally, this method uses a cache to avoid recomputing the integral over the product of
         the bandpass and object SED when possible (i.e., for separable profiles).  Because the
