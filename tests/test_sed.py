@@ -1147,7 +1147,12 @@ def test_thin():
             # but not for any arbitrary bandpass.  When the target error is very small, it can
             # miss by a bit, especially for spline.  So test it with a little looser tolerance
             # than the target.
-            test_err = err*4 if err <= 1.e-5 else err
+            # For the regular case, we give a small 20% additional tolerance because the
+            # thinning algorithm targets the raw integral, which here is in flambda, but the
+            # test here is the flux in photons, which can lead to a small amount of additional
+            # error above the target passed to thin.
+            # The spline case with err=1.e-4 in particular ends up with an error of 1.15e-4.
+            test_err = err*4 if err <= 1.e-5 else 1.2 * err
             assert np.abs(thin_err) < test_err,\
                 "Thinned SED failed accuracy goal, preserving range."
             thin_s = s.thin(rel_err=err, preserve_range=False)
