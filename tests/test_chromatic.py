@@ -3763,6 +3763,12 @@ def test_save_photons():
     explicit = obj.drawImage(bandpass, rng=galsim.BaseDeviate(1234), photon_ops=[sampler], **kwargs)
     assert explicit.photons == auto.photons
 
+    # Multiplying the interpolated PSF by the stellar SED should shoot the same star,
+    # including on an automatically sized image.
+    drawn = (interp_atm * star_sed).drawImage(bandpass, rng=galsim.BaseDeviate(1234), **kwargs)
+    assert drawn == auto
+    assert drawn.photons == auto.photons
+
 
 @timer
 def test_gauss_legendre_integrator():
