@@ -780,6 +780,16 @@ def test_calculateFlux_spline_bandpass():
     np.testing.assert_allclose(spline_sed.calculateFlux(spline_bp),
                                200. * (9/20 + 1/28), rtol=1.e-14)
 
+    # The same spline product in native Angstroms with fast=False has ten times the
+    # photon density per nm
+    # Also put it at redshift 0.2, which stretches the observed band by a factor of 1.2.
+    native_spline = galsim.LookupTable([5000., 6000., 7000.], [0., 1., 0.], 'spline')
+    native_sed = galsim.SED(native_spline, 'Ang', 'fphotons', fast=False).atRedshift(0.2)
+    observed_bp = galsim.Bandpass(galsim.LookupTable([600., 720., 840.], [0., 1., 0.], 'spline'),
+                                  'nm')
+    np.testing.assert_allclose(native_sed.calculateFlux(observed_bp),
+                               240. * 10. * (9/20 + 1/28), rtol=1.e-14)
+
 
 @timer
 def test_redshift_calculateFlux():
@@ -1479,22 +1489,12 @@ def test_emission_line():
 
 @timer
 def test_flux_type_calculateFlux():
-    sed1 = galsim.SED(
-        galsim.LookupTable([1,2,3,4,5], [1.1, 1.9, 1.4, 1.8, 2.0]),
-        wave_type='nm', flux_type='flambda'
-    )
-    sed2 = galsim.SED(
-        galsim.LookupTable([1,2,3,4,5], [1.1, 1.9, 1.4, 1.8, 2.0]),
-        wave_type='nm', flux_type='fnu'
-    )
-    sed3 = galsim.SED(
-        galsim.LookupTable([1,2,3,4,5], [1.1, 1.9, 1.4, 1.8, 2.0]),
-        wave_type='nm', flux_type='fphotons'
-    )
-    sed4 = galsim.SED(
-        galsim.LookupTable([1,2,3,4,5], [1.1, 1.9, 1.4, 1.8, 2.0]),
-        wave_type="nm", flux_type=units.Lsun / units.Hz / units.Mpc**2
-    )
+    table = galsim.LookupTable([1,2,3,4,5], [1.1, 1.9, 1.4, 1.8, 2.0])
+    sed1 = galsim.SED(table, wave_type='nm', flux_type='flambda')
+    sed2 = galsim.SED(table, wave_type='nm', flux_type='fnu')
+    sed3 = galsim.SED(table, wave_type='nm', flux_type='fphotons')
+    sed4 = galsim.SED(table, wave_type="nm", flux_type=units.Lsun / units.Hz / units.Mpc**2)
+    sed5 = galsim.SED(table, wave_type='nm', flux_type='fnu', fast=False)
     flat_sed = galsim.SED(
         '1',
         wave_type="nm", flux_type="1"
@@ -1502,7 +1502,7 @@ def test_flux_type_calculateFlux():
     bp = galsim.Bandpass(galsim.LookupTable([2,4], [1,2]), wave_type='nm')
     exp_gal = galsim.Exponential(half_light_radius=0.5, flux=1)
 
-    for sed in [sed1, sed2, sed3, sed4]:
+    for sed in [sed1, sed2, sed3, sed4, sed5]:
         flux1 = sed.calculateFlux(bp)
         flux2 = (1 * sed).calculateFlux(bp)
         flux3 = (exp_gal * sed).calculateFlux(bp)
