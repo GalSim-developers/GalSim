@@ -57,6 +57,12 @@ Performance Improvements
   a lot of memory, this could be a regression as all the profiles are built before drawing.
   Set ``integrate_images=True`` to do the sums on the images instead, which reduces the memory
   required when the individual profiles are large.
+- Made `LookupTable.integrate_product` more accurate when the table being multiplied uses
+  spline interpolation.
+- Increased the accuracy of `ChromaticObject.calculateFlux` when exactly one of the SED or
+  bandpass is tabulated and when fast=False.
+- Switched the default ``integrator`` for chromatic drawing to use `SEDWeightedIntegrator`,
+  which is much more accurate than any of the previous options.
 
 
 Bug Fixes
@@ -70,3 +76,5 @@ Bug Fixes
   including photon shooting, real-space convolution, and size measurements. (#1352)
 - Changed chromatic drawing to correctly handle cases where the flux density is zero at some
   locations in the band, which used to raise an exception.
+- Fixed a bug in chromatic photon shooting if the user supplies a `WavelengthSampler`, but
+  doesn't put the PSFs in the ``photon_ops`` list.
