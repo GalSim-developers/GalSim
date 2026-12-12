@@ -1206,9 +1206,9 @@ def combine_wave_list(*args):
         raise GalSimError("Empty wave_list intersection.")
 
     waves = [np.asarray(obj.wave_list) for obj in args]
-    waves = [w[(blue_limit <= w) & (w <= red_limit)] for w in waves]
-    # Make sure both limits are included in final list
     if any(len(w) > 0 for w in waves):
+        waves = [w[(blue_limit <= w) & (w <= red_limit)] for w in waves]
+        # Make sure both limits are included in final list
         waves.append([blue_limit, red_limit])
     wave_list = merge_sorted(waves)
 

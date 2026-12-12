@@ -132,6 +132,7 @@ class SED:
     _h = constants.h.to('erg s').value
     _dimensionless = units.dimensionless_unscaled
     _bolo_max_wave = 1.e30  # What we use as "infinity" for bolometric flux calculations.
+    _flux_nodes, _flux_weights = np.polynomial.legendre.leggauss(8)
 
     def __init__(self, spec, wave_type, flux_type, redshift=0., fast=True, interpolant='linear',
                  _blue_limit=0.0, _red_limit=np.inf, _wave_list=None):
@@ -833,13 +834,13 @@ class SED:
                                        "range for this SED.",
                                        (bandpass.blue_limit, bandpass.red_limit),
                                        self.blue_limit, self.red_limit)
-            wmin = max(self.blue_limit, bandpass.blue_limit)
-            wmax = min(self.red_limit, bandpass.red_limit)
+            if len(self.wave_list) == 0 or len(bandpass.wave_list) == 0:
+                return self._calculate_flux_mixed(bandpass)
             if self.fast and isinstance(self._fast_spec, LookupTable):
                 wf = 1./(1.+self.redshift) / bandpass.wave_factor
                 ff = 1./bandpass.wave_factor
-                wmin *= bandpass.wave_factor
-                wmax *= bandpass.wave_factor
+                wmin = max(self.blue_limit, bandpass.blue_limit) * bandpass.wave_factor
+                wmax = min(self.red_limit, bandpass.red_limit) * bandpass.wave_factor
                 return self._fast_spec.integrate_product(bandpass._tp, wmin, wmax, wf) * ff
             else:
                 w, _, _ = utilities.combine_wave_list(self, bandpass)
@@ -854,6 +855,17 @@ class SED:
         else:
             return integ.int1d(lambda w: bandpass(w)*self(w),
                                bandpass.blue_limit, bandpass.red_limit)
+
+    def _calculate_flux_mixed(self, bandpass):
+        # Use Gauss-Legendre integration with 8 knots in each wavelength interval.
+        # This exactly integrates up to 15th order polynomials on each interval, which
+        # should be more than plenty for the kind of smooth functions that might be used
+        # as an untabulated Bandpass or SED.
+        edges, _, _ = utilities.combine_wave_list(self, bandpass)
+        half_width = 0.5 * np.diff(edges)
+        waves = edges[:-1, None] + half_width[:, None] * (1 + self._flux_nodes)
+        samples = (self(waves.ravel()) * bandpass(waves.ravel())).reshape(waves.shape)
+        return np.sum(half_width * np.sum(samples * self._flux_weights, axis=1))
 
     def calculateMagnitude(self, bandpass):
         """Return the `SED` magnitude through a `Bandpass` ``bandpass``.
