@@ -1483,8 +1483,8 @@ def test_analytic_integrator():
     assert len(band1.wave_list) == 0
     assert len(sed1.wave_list) == 0
     # Gratuitously use add_to_image=True so we test that branch.  Initial image is 0.
-    final1.drawImage(band1, image=image1, add_to_image=True)
-    final1.drawKImage(band1, image=kimage1, add_to_image=True)
+    final1.drawImage(band1, image=image1, integrator='quadratic', add_to_image=True)
+    final1.drawKImage(band1, image=kimage1, integrator='quadratic', add_to_image=True)
 
     # try making the SED sampled
     band2 = band1
@@ -1500,8 +1500,8 @@ def test_analytic_integrator():
     kimage2 = galsim.ImageCD(32, 32, scale=0.2)
     assert len(band2.wave_list) == 0
     assert len(sed2.wave_list) != 0
-    final2.drawImage(band1, image=image2)
-    final2.drawKImage(band1, image=kimage2)
+    final2.drawImage(band1, image=image2, integrator='quadratic')
+    final2.drawKImage(band1, image=kimage2, integrator='quadratic')
 
     # try making the Bandpass sampled
     sed3 = sed1
@@ -1512,8 +1512,8 @@ def test_analytic_integrator():
     kimage3 = galsim.ImageCD(32, 32, scale=0.2)
     assert len(band3.wave_list) != 0
     assert len(sed3.wave_list) == 0
-    final3.drawImage(band3, image=image3)
-    final3.drawKImage(band3, image=kimage3)
+    final3.drawImage(band3, image=image3, integrator='quadratic')
+    final3.drawKImage(band3, image=kimage3, integrator='quadratic')
 
     printval(image1, image2)
     np.testing.assert_array_almost_equal(image1.array, image2.array, 5,
@@ -2024,9 +2024,11 @@ def test_interpolated_ChromaticObject():
     interp_psf = exact_psf.interpolate(tricky_waves, oversample_fac=oversample_fac)
     exact_obj = galsim.Convolve(star, exact_psf)
     interp_obj = galsim.Convolve(star, interp_psf)
-    im_exact = exact_obj.drawImage(bandpass, scale=atm_scale)
+    # The shift spans several PSF widths. Resolve it before comparing interpolation errors.
+    im_exact = exact_obj.drawImage(bandpass, scale=atm_scale, integrator='sedweighted32')
     im_interp = im_exact.copy()
-    im_interp = interp_obj.drawImage(bandpass, image=im_interp, scale=atm_scale)
+    im_interp = interp_obj.drawImage(bandpass, image=im_interp, scale=atm_scale,
+                                     integrator='sedweighted32')
     # Note: peak value of array is around 4, so going to 3 decimal places is a reasonably
     # stringent test considering how different the exact vs. interpolated rendering process is.
     np.testing.assert_allclose(
@@ -2303,7 +2305,7 @@ def test_ChromaticOpticalPSF(run_slow):
     if not os.path.isfile(os.path.join(refdir, 'r_exact.fits')):
         t2 = time.time()
         # Use iimult=2 for better accuracy on this "exact" version.
-        im_r_ref = obj.drawImage(bandpass, scale=scale, iimult=2)
+        im_r_ref = obj.drawImage(bandpass, scale=scale, iimult=2, integrator='quadratic')
         im_r_ref.write(os.path.join(refdir, 'r_exact.fits'))
         t3 = time.time()
         print("Time to draw ChromaticOpticalPSF: {0}s".format(t3-t2))
@@ -2537,8 +2539,7 @@ def test_phot(run_slow):
             # This is the old way that photon shooting used to work.  The new way will be tested
             # below.  But since it now uses photon_ops, we'll wait to test that last.
             effective_psf = galsim.ChromaticConvolution._effective_prof(
-                    psf * gal.sed, bandpass, iimult=1, integrator='trapezoidal',
-                    gsparams=psf.gsparams)
+                    psf * gal.sed, bandpass, iimult=1, integrator='trapezoidal')
             temp_obj = galsim.Convolve(gal_achrom/flux,effective_psf)
             im2 = temp_obj.drawImage(image=im1.copy(), method='phot', rng=rng)
             t1 = time.time()
@@ -2686,7 +2687,7 @@ def test_chromatic_zero_flux():
         # so make sure the code is insensitive to that.
         for shift in [(0., 0.), (0.17, -0.23)]:
             # First the simple separable case kernel * sed.
-            image = (kernel * sed).shift(shift).drawImage(bp, nx=96, ny=96, scale=0.1, dtype=float)
+            image = (kernel * sed).shift(shift).drawImage(bp, nx=128, ny=128, scale=0.1, dtype=float)
             reference = (plus * sed).shift(shift).drawImage(bp, image=image.copy())
             reference -= (minus * sed).shift(shift).drawImage(bp, image=image.copy())
             assert np.max(np.abs(image.array)) > 5.e-4
@@ -3961,7 +3962,7 @@ def test_sed_weighted_nonpositive():
     rule = galsim.integ.SEDWeightedIntegrator(N=12)
     image = star.drawImage(bp, integrator=rule, **kwargs)
     np.testing.assert_allclose(image.array.sum(), table.integrate(), rtol=1.e-12)
-    reference = star.drawImage(bp, **kwargs)
+    reference = star.drawImage(bp, integrator='quadratic', **kwargs)
     np.testing.assert_allclose(image.array, reference.array, atol=0.001*reference.array.max(),
                                rtol=0)
 
@@ -4010,11 +4011,11 @@ def test_gl_integration_vs_interpolation():
     star = psf * sed
     draw_kwargs = dict(nx=40, ny=40, scale=0.2, dtype=np.float64)
 
-    # The default draw samples the original PSF on the combined SED and bandpass grid.
+    # The quadratic rule samples the original PSF on the combined SED and bandpass grid.
     # This is about 10x slower than the interpolated case and over 20x slower than the
     # non-interpolated GL and SEDWeighted integrations.
     t0 = time.time()
-    reference = star.drawImage(bp, **draw_kwargs).array
+    reference = star.drawImage(bp, integrator='quadratic', **draw_kwargs).array
     t1 = time.time()
     peak = reference.max()
     print('peak = ',peak)
@@ -4036,10 +4037,20 @@ def test_gl_integration_vs_interpolation():
     print('  max diff/peak = ',np.max(np.abs(sedw_image.array - reference))/peak)
     np.testing.assert_allclose(sedw_image.array, reference, atol=3.e-6*peak, rtol=0)
 
+    # The budget changes by two nodes per decade around the default of eight, down to four.
+    for relerr, n in [(1.e-3, 4), (1.e-4, 4), (1.e-5, 6), (1.e-6, 8), (5.e-7, 9), (1.e-8, 12)]:
+        source = star.withGSParams(integration_relerr=relerr)
+        rule = 'sedweighted%d' % n
+        np.testing.assert_array_equal(source.drawImage(bp, **draw_kwargs).array,
+                                      source.drawImage(bp, integrator=rule, **draw_kwargs).array)
+        kimage = source.drawKImage(bp, nx=32, ny=32, scale=0.3)
+        expected = source.drawKImage(bp, nx=32, ny=32, scale=0.3, integrator=rule)
+        np.testing.assert_array_equal(kimage.array, expected.array)
+
     # Compare to 8 equally spaced interpolation images.
     interp_star = psf.interpolate(np.linspace(bp.blue_limit, bp.red_limit, 8)) * sed
     t0 = time.time()
-    interp_image = interp_star.drawImage(bp, **draw_kwargs)
+    interp_image = interp_star.drawImage(bp, integrator='quadratic', **draw_kwargs)
     t1 = time.time()
     print('Time for regular quad integration with an interpolated profile = ',t1-t0, end='')
     print('  max diff/peak = ',np.max(np.abs(interp_image.array - reference))/peak)
