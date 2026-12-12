@@ -236,21 +236,38 @@ class ChromaticIntegrator:
 
     Subclasses implement `getQuadrature` to specify wavelengths and weights.
     """
-    def getQuadrature(self, obj, bandpass, *, sed=None):
+    def getQuadrature(self, obj, bandpass, *, flux_factor=None):
         """Return quadrature wavelengths and weights for the monochromatic profiles.
 
         The weights include the bandpass throughput. The monochromatic profiles already include
         the object's spectrum.
 
         Parameters:
-            obj:        The chromatic object to integrate.
-            bandpass:   The `Bandpass` through which to integrate the object.
-            sed:        An optional `SED`, which may be used for knot selection. [default: None]
+            obj:         The chromatic object to integrate.
+            bandpass:    The `Bandpass` through which to integrate the object.
+            flux_factor: Additional flux factor for normalization and, for rules that use it,
+                         knot selection. [default: None]
 
         Returns:
             Two arrays giving the wavelengths in nanometers and their corresponding weights.
         """
         raise NotImplementedError("Subclass must implement getQuadrature")
+
+    @staticmethod
+    def _normalize(waves, weights, sed, bandpass, flux_factor):
+        # Make sure the integral defined by waves, weights gets the integrated flux correct.
+        # This can be done using the full integration of the sed*bandpass, which can correct
+        # normalization errors from the quadrature rule used for the profile integration.
+        # It scales the weights by a constant normalization factor that gets the flux right.
+        if flux_factor is not None:
+            sed = sed * flux_factor
+        if sed.spectral:
+            sampled_flux = np.sum(weights * sed(waves))
+            if sampled_flux != 0:
+                flux = sed.calculateFlux(bandpass)
+                if flux != 0:
+                    weights *= flux / sampled_flux
+        return waves, weights
 
 
 class SampleIntegrator(ChromaticIntegrator):
@@ -271,28 +288,31 @@ class SampleIntegrator(ChromaticIntegrator):
     def __init__(self, rule):
         self.rule = rule
 
-    def getQuadrature(self, obj, bandpass, *, sed=None):
-        """Return the combined wavelength grid and its integration weights.
+    def getQuadrature(self, obj, bandpass, *, flux_factor=None):
+        """Return quadrature wavelengths and weights for the monochromatic profiles.
+
+        The wavelenths here are the combined wave list from the SED and bandpass.
 
         Parameters:
-            obj:        The chromatic object supplying wavelength knots.
-            bandpass:   The `Bandpass` supplying throughput, wavelength limits, and any knots.
-            sed:        An optional `SED`, which may be used for knot selection. If it is an
-                        `SED`, its wavelength knots and limits also contribute to the grid.
-                        [default: None]
+            obj:         The chromatic object supplying wavelength knots and the reference SED.
+            bandpass:    The `Bandpass` supplying throughput, wavelength limits, and any knots.
+            flux_factor: Additional flux factor for normalization. If it is an
+                         `SED`, its wavelength knots and limits also contribute to the grid.
+                         [default: None]
         """
         from .sed import SED
         from .utilities import combine_wave_list
 
         wave_objs = [obj, bandpass]
-        if isinstance(sed, SED):
-            wave_objs.append(sed)
-        wave_list, _, _ = combine_wave_list(wave_objs)
-        if len(wave_list) < 2:
+        if isinstance(flux_factor, SED):
+            wave_objs.append(flux_factor)
+        waves, _, _ = combine_wave_list(wave_objs)
+        if len(waves) < 2:
             raise GalSimIncompatibleValuesError(
                 "Cannot use SampleIntegrator when Bandpass and SED are both analytic.",
                 integrator=self, bandpass=bandpass, sed=obj.sed)
-        return wave_list, self.rule.calculateWeights(wave_list, bandpass)
+        weights = self.rule.calculateWeights(waves, bandpass)
+        return self._normalize(waves, weights, obj.ref_sed, bandpass, flux_factor)
 
 
 class UniformIntegrator(ChromaticIntegrator):
@@ -324,20 +344,23 @@ class UniformIntegrator(ChromaticIntegrator):
         self.N = int(N)
         self.use_endpoints = use_endpoints
 
-    def getQuadrature(self, obj, bandpass, *, sed=None):
-        """Return equally spaced wavelengths and their integration weights.
+    def getQuadrature(self, obj, bandpass, *, flux_factor=None):
+        """Return quadrature wavelengths and weights for the monochromatic profiles.
+
+        The wavelenths here are equally spaced within the bandpass.
 
         Parameters:
-            obj:        The chromatic object to integrate. Unused by this rule.
-            bandpass:   The `Bandpass` supplying the wavelength limits and throughput.
-            sed:        An optional `SED`. Unused by this integrator. [default: None]
+            obj:         The chromatic object supplying the reference SED.
+            bandpass:    The `Bandpass` supplying the wavelength limits and throughput.
+            flux_factor: Additional flux factor for normalization. [default: None]
         """
         h = (bandpass.red_limit*1.0 - bandpass.blue_limit)/self.N
         if self.use_endpoints:
             waves = bandpass.blue_limit + h * np.arange(self.N + 1)
         else:
             waves = bandpass.blue_limit + h * (np.arange(self.N) + 0.5)
-        return waves, self.rule.calculateWeights(waves, bandpass)
+        weights = self.rule.calculateWeights(waves, bandpass)
+        return self._normalize(waves, weights, obj.ref_sed, bandpass, flux_factor)
 
 
 class ContinuousIntegrator(UniformIntegrator):
@@ -367,18 +390,21 @@ class GaussLegendreIntegrator(ChromaticIntegrator):
         if self.N < 1:
             raise GalSimValueError("N must be positive", N)
 
-    def getQuadrature(self, obj, bandpass, *, sed=None):
-        """Return N Gauss–Legendre nodes and weights.
+    def getQuadrature(self, obj, bandpass, *, flux_factor=None):
+        """Return quadrature wavelengths and weights for the monochromatic profiles.
+
+        The wavelengths and weight use standard N-point Gauss-Legendre quadrature.
 
         Parameters:
-            obj:        The chromatic object to integrate. Unused by this rule.
-            bandpass:   The `Bandpass` supplying the wavelength limits and throughput.
-            sed:        An optional `SED`. Unused by this integrator. [default: None]
+            obj:         The chromatic object supplying the reference SED.
+            bandpass:    The `Bandpass` supplying the wavelength limits and throughput.
+            flux_factor: Additional flux factor for normalization. [default: None]
         """
         nodes, weights = _leggauss(self.N)
         half_width = 0.5 * (bandpass.red_limit - bandpass.blue_limit)
         waves = bandpass.blue_limit + half_width * (1 + nodes)
-        return waves, half_width * weights * bandpass(waves)
+        weights = half_width * weights * bandpass(waves)
+        return self._normalize(waves, weights, obj.ref_sed, bandpass, flux_factor)
 
 
 class SEDWeightedIntegrator(ChromaticIntegrator):
@@ -410,31 +436,31 @@ class SEDWeightedIntegrator(ChromaticIntegrator):
         if self._N < 1:
             raise GalSimValueError("N must be positive", N)
 
-    def getQuadrature(self, obj, bandpass, *, sed=None):
-        """Return SED-weighted quadrature nodes and weights for full monochromatic profiles.
+    def getQuadrature(self, obj, bandpass, *, flux_factor=None):
+        """Return quadrature wavelengths and weights for the monochromatic profiles.
 
-        The absolute product of ``obj.ref_sed``, the optional flux factor, and the bandpass
-        throughput determines the quadrature. The returned weights account for the caller
-        applying both spectral factors to the monochromatic profiles.
+        The weighting uses the absolute value of the product of the object's reference SED,
+        the bandpass and (if given) flux factor to find optimal node locations for the
+        given observation.
 
         Parameters:
-            obj:        The chromatic object supplying the reference `SED`.
-            bandpass:   The `Bandpass` supplying the wavelength limits and throughput.
-            sed:        Additional scalar or wavelength-dependent flux factor. [default: None]
+            obj:         The chromatic object supplying the reference `SED`.
+            bandpass:    The `Bandpass` supplying the wavelength limits and throughput.
+            flux_factor: Additional scalar or wavelength-dependent flux factor. [default: None]
         """
-        return self._quadrature(self._N, obj.ref_sed, bandpass, sed)
+        return self._quadrature(self._N, obj.ref_sed, bandpass, flux_factor)
 
     @staticmethod
     @LRU_Cache(maxsize=32)
-    def _quadrature(N, ref_sed, bandpass, sed):
+    def _quadrature(N, ref_sed, bandpass, flux_factor):
         # Do this in a cached staticmethod, since this integration object may be used for
         # multiple objects with different bandpasses, etc. So this LRU cache supplies the
         # caching of the result that we would normally do with a lazy_property or similar.
 
         # An interpolated chromatic object sends the real SED as a parameter. So the product
         # the SED we want for this.
-        if sed is not None:
-            ref_sed = ref_sed * sed
+        if flux_factor is not None:
+            ref_sed = ref_sed * flux_factor
 
         # Sample the SED and throughput to approximate S*T dlambda.
         raw_waves, raw_weights = SEDWeightedIntegrator._spectral_samples(N, ref_sed, bandpass)
@@ -458,7 +484,7 @@ class SEDWeightedIntegrator(ChromaticIntegrator):
         weights *= np.sign(bandpass(waves))
         weights = np.divide(weights, norms, out=np.zeros_like(weights), where=norms != 0)
 
-        return waves, weights
+        return ChromaticIntegrator._normalize(waves, weights, ref_sed, bandpass, flux_factor=None)
 
     @staticmethod
     def _spectral_samples(N, ref_sed, bandpass):
@@ -621,8 +647,8 @@ def resolve_integrator(integrator, obj, bandpass):
         # Sample or Uniform:
         if integrator in _INTEGRATION_RULES:
             rule = _INTEGRATION_RULES[integrator]
-            wave_list, _, _ = combine_wave_list(obj, bandpass)
-            if len(wave_list) > 0:
+            waves, _, _ = combine_wave_list(obj, bandpass)
+            if len(waves) > 0:
                 return SampleIntegrator(rule)
             else:
                 return UniformIntegrator(rule)
