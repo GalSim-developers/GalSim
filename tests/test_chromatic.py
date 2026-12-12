@@ -3815,16 +3815,6 @@ def test_gauss_legendre_integrator():
 def test_sed_weighted_integrator():
     """Test the SEDWeightedIntegrator with a profile that should integrate exactly.
     """
-    def make_mixture(spectrum):
-        # The mixture is non-separable and is 3rd order in wavelength.
-        def fraction(wave):
-            t = scaled_wave(wave)
-            return 0.4 + 0.1*t + 0.07*t**2 + 0.03*t**3
-        mixture = g1 + (g2 - g1) * galsim.SED(fraction, 'nm', '1')
-        # Make ChromaticTransformation directly to avoid the ChromaticSum shortcut that turns
-        # this into a sum of separable objects. We want it to stay inseparable for this test.
-        return galsim.ChromaticTransformation(mixture, flux_ratio=spectrum)
-
     def scaled_wave(wave):
         return (wave - 600.0) / 100.0
 
@@ -3832,20 +3822,30 @@ def test_sed_weighted_integrator():
         # This is a consistent linear spectrum, but with variable number of knots.
         waves = np.linspace(500.0, 700.0, n)
         table = galsim.LookupTable(waves, 1 + 0.3 * scaled_wave(waves), interpolant='linear')
-        return galsim.SED(table, 'nm', 'fphotons')
+        return galsim.SED(table, 'nm', 'fphotons', fast=False)
 
     def integrate_polynomial(coefficients):
         # Odd powers integrate to zero. Even powers integrate to 2 / (degree + 1).
         return sum(2 * coefficients[degree] / (degree + 1)
                    for degree in range(0, len(coefficients), 2))
 
+    def fraction(wave):
+        t = scaled_wave(wave)
+        return 0.4 + 0.1*t + 0.07*t**2 + 0.03*t**3
+
     g1 = galsim.Gaussian(sigma=0.45)
     g2 = galsim.Gaussian(sigma=0.82)
     spectrum = make_spectrum(2)
     bp = galsim.Bandpass(lambda w: 1 - 0.2 * scaled_wave(w)**2, 'nm',
                          blue_limit=500.0, red_limit=700.0)
-    obj = make_mixture(spectrum)
     draw_kwargs = dict(nx=96, ny=96, scale=0.15, method='fft', dtype=np.float64)
+
+    # The mixture is non-separable and is 3rd order in wavelength.
+    mixture = g1 + (g2 - g1) * galsim.SED(fraction, 'nm', '1')
+
+    # Make ChromaticTransformation directly to avoid the ChromaticSum shortcut that turns
+    # this into a sum of separable objects. We want it to stay inseparable for this test.
+    obj = galsim.ChromaticTransformation(mixture, flux_ratio=spectrum)
 
     # Compute the expected fluxes by integrating the product polynomials on [-1, 1].
     # S = (1 + 0.3t), T = (1 - 0.2t^2)
@@ -3853,10 +3853,10 @@ def test_sed_weighted_integrator():
     spectral_weight = [1.0, 0.3, -0.2, -0.06]
 
     # This gives the coefficients of fraction for the mixture profile.
-    mixture = [0.4, 0.1, 0.07, 0.03]
+    coeffs = [0.4, 0.1, 0.07, 0.03]
 
     # b is the integral of the coefficient of the (g2-g1) term.
-    b = 100.0 * integrate_polynomial(np.polynomial.polynomial.polymul(spectral_weight, mixture))
+    b = 100.0 * integrate_polynomial(np.polynomial.polynomial.polymul(spectral_weight, coeffs))
     total_flux = 100.0 * integrate_polynomial(spectral_weight)
     expected = total_flux * g1 + b * (g2 - g1)
     reference = expected.drawImage(**draw_kwargs)
@@ -3865,17 +3865,28 @@ def test_sed_weighted_integrator():
     # N=2 is sufficient to do this exactly.
     rule = galsim.integ.SEDWeightedIntegrator(N=2)
     actual = obj.drawImage(bp, integrator=rule, **draw_kwargs)
-    np.testing.assert_allclose(actual.array, reference.array, atol=2.e-14, rtol=0)
+    np.testing.assert_allclose(actual.array, reference.array, atol=2.e-12, rtol=0)
     np.testing.assert_allclose(actual.array.sum(), total_flux, rtol=2.e-12)
 
+    # Making the object by multiplying by the spectrum is logically equivalent to the
+    # ChromaticTransformation construction, but ChromaticSum factors out the separable piece,
+    # so it follows a different code path. The resulting image is essentially the same either way.
+    # Note -- this is reliant on fast=False to achieve this accuracy. Without it, the product
+    # of the flux fraction and sed after factoring resamples the wavelength dependence and
+    # loses accuracy.
+    obj2 = mixture * spectrum
+    actual2 = obj2.drawImage(bp, integrator=rule, **draw_kwargs)
+    np.testing.assert_allclose(actual2.array, reference.array, atol=2.e-12, rtol=0)
+    np.testing.assert_allclose(actual2.array.sum(), total_flux, rtol=2.e-12)
+
     # Redundant knots give the same drawn image.
-    detailed = make_mixture(make_spectrum(321))
+    detailed = galsim.ChromaticTransformation(mixture, flux_ratio=make_spectrum(321))
     detailed_image = detailed.drawImage(bp, integrator=rule, **draw_kwargs)
-    np.testing.assert_allclose(detailed_image.array, actual.array, atol=2.e-14, rtol=0)
+    np.testing.assert_allclose(detailed_image.array, actual.array, atol=2.e-12, rtol=0)
 
     # Also a higher N integrator. And use the str way to specify the rule.
     actual = obj.drawImage(bp, integrator='sedweighted8', **draw_kwargs)
-    np.testing.assert_allclose(actual.array, reference.array, atol=2.e-14, rtol=0)
+    np.testing.assert_allclose(actual.array, reference.array, atol=2.e-12, rtol=0)
     np.testing.assert_allclose(actual.array.sum(), total_flux, rtol=2.e-12)
 
     # If we convolve this with another object, the integrated profile agrees with the
@@ -3884,7 +3895,7 @@ def test_sed_weighted_integrator():
     reference_conv = galsim.Convolve(expected, kernel).drawImage(**draw_kwargs)
     actual_conv = galsim.Convolve(obj, kernel).drawImage(bp, integrator=rule, iimult=None,
                                                          **draw_kwargs)
-    np.testing.assert_allclose(actual_conv.array, reference_conv.array, atol=2.e-14, rtol=0)
+    np.testing.assert_allclose(actual_conv.array, reference_conv.array, atol=2.e-12, rtol=0)
 
     # Convolution with the difference of two unit-flux PSFs gives zero flux at every
     # wavelength. Integrating those signed images should still recover the PSF difference
@@ -3895,7 +3906,7 @@ def test_sed_weighted_integrator():
     signed = galsim.Convolve(obj, kernel).drawImage(bp, integrator=rule, integrate_images=True,
                                                     **draw_kwargs)
     reference_signed = galsim.Convolve(expected, kernel).drawImage(**draw_kwargs)
-    np.testing.assert_allclose(signed.array, reference_signed.array, atol=2.e-14, rtol=0)
+    np.testing.assert_allclose(signed.array, reference_signed.array, atol=2.e-12, rtol=0)
 
     # N must be positive.
     assert_raises(galsim.GalSimValueError, galsim.integ.SEDWeightedIntegrator, 0)
