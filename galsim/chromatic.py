@@ -1589,7 +1589,7 @@ class InterpolatedChromaticObject(ChromaticObject):
 
         An optional scalar or wavelength-dependent flux factor can be included in the integral.
         """
-        waves, weights = integrator.getQuadrature(self, bandpass, sed=flux_ratio)
+        waves, weights = integrator.getQuadrature(self, bandpass, flux_factor=flux_ratio)
         im_weights = self._getStoredImageWeights(waves, weights, flux_ratio=flux_ratio)
         if np.any(im_weights):
             integral = sum(wt*im for wt, im in zip(im_weights, self.ims) if wt != 0)

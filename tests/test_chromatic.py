@@ -96,6 +96,7 @@ def test_draw_add_commutativity():
     GS_gal = galsim.Sersic(n=bulge_n, half_light_radius=bulge_hlr)
     GS_gal = GS_gal.shear(e1=bulge_e1, e2=bulge_e2)
     GS_gal = GS_gal.shear(g1=shear_g1, g2=shear_g2)
+    GS_gal = GS_gal.withFlux(bulge_SED.calculateFlux(bandpass))
 
     # make effective PSF with Riemann sum midpoint rule
     mPSFs = [] # list of flux-scaled monochromatic PSFs
@@ -106,13 +107,13 @@ def test_draw_add_commutativity():
                              * (galsim.radians / galsim.arcsec)))
     dilate_fn = lambda w:(w/500.0)**(-0.2)
     for w in ws:
-        flux = bulge_SED(w) * bandpass(w) * h
-        mPSF = galsim.Moffat(flux=flux, beta=PSF_beta, half_light_radius=PSF_hlr*dilate_fn(w))
+        weight = bulge_SED(w) * bandpass(w) * h
+        mPSF = galsim.Moffat(flux=weight, beta=PSF_beta, half_light_radius=PSF_hlr*dilate_fn(w))
         mPSF = mPSF.withGSParams(maxk_threshold=1.e-4)
         mPSF = mPSF.shear(e1=PSF_e1, e2=PSF_e2)
         mPSF = mPSF.shift(shift_fn(w))
         mPSFs.append(mPSF)
-    PSF = galsim.Add(mPSFs)
+    PSF = galsim.Add(mPSFs).withFlux(1.)
 
     # final profile
     final = galsim.Convolve([GS_gal, PSF])
@@ -3923,7 +3924,7 @@ def test_sed_weighted_nonpositive():
     # of the SED over the band, including the negative contributions at the blue edge.
     rule = galsim.integ.SEDWeightedIntegrator(N=12)
     image = star.drawImage(bp, integrator=rule, **kwargs)
-    np.testing.assert_allclose(image.array.sum(), table.integrate(), rtol=0.001)
+    np.testing.assert_allclose(image.array.sum(), table.integrate(), rtol=1.e-12)
     reference = star.drawImage(bp, **kwargs)
     np.testing.assert_allclose(image.array, reference.array, atol=0.001*reference.array.max(),
                                rtol=0)
@@ -3931,6 +3932,7 @@ def test_sed_weighted_nonpositive():
     # With N=22, one of the nodes falls at 522.3 nm, where the SED is zero. The integral
     # still works with negligible loss of accuracy.
     image = star.drawImage(bp, integrator=galsim.integ.SEDWeightedIntegrator(N=22), **kwargs)
+    np.testing.assert_allclose(image.array.sum(), table.integrate(), rtol=1.e-12)
     np.testing.assert_allclose(image.array, reference.array, atol=0.001*reference.array.max(),
                                rtol=0)
 
@@ -3988,7 +3990,7 @@ def test_gl_integration_vs_interpolation():
     t1 = time.time()
     print('Time for gausslegendre8 integration = ',t1-t0, end='')
     print('  max diff/peak = ',np.max(np.abs(gl_image.array - reference))/peak)
-    np.testing.assert_allclose(gl_image.array, reference, atol=0.03*peak, rtol=0)
+    np.testing.assert_allclose(gl_image.array, reference, atol=0.009*peak, rtol=0)
 
     # Compare to the SED-weighted quadrature. This works much better.
     t0 = time.time()
