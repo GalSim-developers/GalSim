@@ -564,6 +564,8 @@ class ChromaticObject:
             Either SampleIntegrator or UniformIntegrator with `quadRule`.
         ``'gausslegendreN'``
             GaussLegendreIntegrator with N nodes.
+        ``'sedweightedN'``
+            SEDWeightedIntegrator with up to N nodes.
 
         Finally, this method uses a cache to avoid recomputing the integral over the product of
         the bandpass and object SED when possible (i.e., for separable profiles).  Because the

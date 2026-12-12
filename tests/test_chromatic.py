@@ -19,6 +19,7 @@
 import os
 import copy
 import numpy as np
+import time
 
 import galsim
 from galsim_test_helpers import *
@@ -3807,6 +3808,214 @@ def test_gauss_legendre_integrator():
     midpoint_reference = expected_flux * np.outer(y_density, y_density)
     obj.drawImage(bandpass, image=image, integrator='gausslegendre1', method='sb')
     np.testing.assert_allclose(image.array, midpoint_reference, atol=1.e-12, rtol=0)
+
+
+@timer
+def test_sed_weighted_integrator():
+    """Test the SEDWeightedIntegrator with a profile that should integrate exactly.
+    """
+    def make_mixture(spectrum):
+        # The mixture is non-separable and is 3rd order in wavelength.
+        def fraction(wave):
+            t = scaled_wave(wave)
+            return 0.4 + 0.1*t + 0.07*t**2 + 0.03*t**3
+        mixture = g1 + (g2 - g1) * galsim.SED(fraction, 'nm', '1')
+        # Make ChromaticTransformation directly to avoid the ChromaticSum shortcut that turns
+        # this into a sum of separable objects. We want it to stay inseparable for this test.
+        return galsim.ChromaticTransformation(mixture, flux_ratio=spectrum)
+
+    def scaled_wave(wave):
+        return (wave - 600.0) / 100.0
+
+    def make_spectrum(n):
+        # This is a consistent linear spectrum, but with variable number of knots.
+        waves = np.linspace(500.0, 700.0, n)
+        table = galsim.LookupTable(waves, 1 + 0.3 * scaled_wave(waves), interpolant='linear')
+        return galsim.SED(table, 'nm', 'fphotons')
+
+    def integrate_polynomial(coefficients):
+        # Odd powers integrate to zero. Even powers integrate to 2 / (degree + 1).
+        return sum(2 * coefficients[degree] / (degree + 1)
+                   for degree in range(0, len(coefficients), 2))
+
+    g1 = galsim.Gaussian(sigma=0.45)
+    g2 = galsim.Gaussian(sigma=0.82)
+    spectrum = make_spectrum(2)
+    bp = galsim.Bandpass(lambda w: 1 - 0.2 * scaled_wave(w)**2, 'nm',
+                         blue_limit=500.0, red_limit=700.0)
+    obj = make_mixture(spectrum)
+    draw_kwargs = dict(nx=96, ny=96, scale=0.15, method='fft', dtype=np.float64)
+
+    # Compute the expected fluxes by integrating the product polynomials on [-1, 1].
+    # S = (1 + 0.3t), T = (1 - 0.2t^2)
+    # The product is 1 + 0.3t - 0.2t^2 - 0.06t^3
+    spectral_weight = [1.0, 0.3, -0.2, -0.06]
+
+    # This gives the coefficients of fraction for the mixture profile.
+    mixture = [0.4, 0.1, 0.07, 0.03]
+
+    # b is the integral of the coefficient of the (g2-g1) term.
+    b = 100.0 * integrate_polynomial(np.polynomial.polynomial.polymul(spectral_weight, mixture))
+    total_flux = 100.0 * integrate_polynomial(spectral_weight)
+    expected = total_flux * g1 + b * (g2 - g1)
+    reference = expected.drawImage(**draw_kwargs)
+
+    # Now compare that with what SEDWeightedIntegrator gets.
+    # N=2 is sufficient to do this exactly.
+    rule = galsim.integ.SEDWeightedIntegrator(N=2)
+    actual = obj.drawImage(bp, integrator=rule, **draw_kwargs)
+    np.testing.assert_allclose(actual.array, reference.array, atol=2.e-14, rtol=0)
+    np.testing.assert_allclose(actual.array.sum(), total_flux, rtol=2.e-12)
+
+    # Redundant knots give the same drawn image.
+    detailed = make_mixture(make_spectrum(321))
+    detailed_image = detailed.drawImage(bp, integrator=rule, **draw_kwargs)
+    np.testing.assert_allclose(detailed_image.array, actual.array, atol=2.e-14, rtol=0)
+
+    # Also a higher N integrator. And use the str way to specify the rule.
+    actual = obj.drawImage(bp, integrator='sedweighted8', **draw_kwargs)
+    np.testing.assert_allclose(actual.array, reference.array, atol=2.e-14, rtol=0)
+    np.testing.assert_allclose(actual.array.sum(), total_flux, rtol=2.e-12)
+
+    # If we convolve this with another object, the integrated profile agrees with the
+    # convolution with the analytic profile.
+    kernel = galsim.Gaussian(sigma=0.32)
+    reference_conv = galsim.Convolve(expected, kernel).drawImage(**draw_kwargs)
+    actual_conv = galsim.Convolve(obj, kernel).drawImage(bp, integrator=rule, iimult=None,
+                                                         **draw_kwargs)
+    np.testing.assert_allclose(actual_conv.array, reference_conv.array, atol=2.e-14, rtol=0)
+
+    # Convolution with the difference of two unit-flux PSFs gives zero flux at every
+    # wavelength. Integrating those signed images should still recover the PSF difference
+    # applied to the known broadband image.
+    # We use integrate_images=True here to avoid letting drawImage factor out the achromatic
+    # kernel, so the integrator needs to handle the zero total flux profiles.
+    kernel = g2 - g1
+    signed = galsim.Convolve(obj, kernel).drawImage(bp, integrator=rule, integrate_images=True,
+                                                    **draw_kwargs)
+    reference_signed = galsim.Convolve(expected, kernel).drawImage(**draw_kwargs)
+    np.testing.assert_allclose(signed.array, reference_signed.array, atol=2.e-14, rtol=0)
+
+    # N must be positive.
+    assert_raises(galsim.GalSimValueError, galsim.integ.SEDWeightedIntegrator, 0)
+    assert_raises(galsim.GalSimValueError, galsim.integ.SEDWeightedIntegrator, -4)
+
+
+@timer
+def test_sed_weighted_nonpositive():
+    """Check SEDWeightedIntegrator when there are zeros or sign changes in the SED.
+    """
+    # Make an SED where the measured values fluctuate about zero at the blue edge.
+    # Two adjacent samples have zero flux density, so the SED is zero from 520 to 525 nm.
+    waves = np.arange(500., 605., 5.)
+    density = [-0.10, 0.04, -0.08, 0.04, 0., 0., 0.04, 0.08, 0.4, 0.85, 1.,
+               1., 1., 1., 1., 1., 0.94, 0.88, 0.8, 0.75, 0.7]
+    table = galsim.LookupTable(waves, density, 'linear')
+    sed = galsim.SED(table, 'nm', 'fphotons')
+    bp = galsim.Bandpass('1', 'nm', blue_limit=500., red_limit=600.)
+    psf = galsim.ChromaticObject(galsim.Gaussian(sigma=0.5)).shift(
+        dx=lambda w: (w - 550.) / 200., dy=0.)
+    star = psf * sed
+    kwargs = dict(nx=40, ny=40, scale=0.2, dtype=np.float64)
+
+    # Clipping the interpolated SED at zero would increase the broadband flux by 0.81%.
+    # With unit throughput and a unit-flux PSF, the expected image flux is the integral
+    # of the SED over the band, including the negative contributions at the blue edge.
+    rule = galsim.integ.SEDWeightedIntegrator(N=12)
+    image = star.drawImage(bp, integrator=rule, **kwargs)
+    np.testing.assert_allclose(image.array.sum(), table.integrate(), rtol=0.001)
+    reference = star.drawImage(bp, **kwargs)
+    np.testing.assert_allclose(image.array, reference.array, atol=0.001*reference.array.max(),
+                               rtol=0)
+
+    # With N=22, one of the nodes falls at 522.3 nm, where the SED is zero. The integral
+    # still works with negligible loss of accuracy.
+    image = star.drawImage(bp, integrator=galsim.integ.SEDWeightedIntegrator(N=22), **kwargs)
+    np.testing.assert_allclose(image.array, reference.array, atol=0.001*reference.array.max(),
+                               rtol=0)
+
+    # Integrating over a bandpass with only zero SED values works and gives a zero image.
+    inside_gap = bp.truncate(blue_limit=520., red_limit=525.)
+    image = star.drawImage(inside_gap, integrator=rule, **kwargs)
+    np.testing.assert_array_equal(image.array, 0)
+
+    # If a (non-sampled) SED is mostly zero and just has a single line at one of the sampled
+    # locations, it will just use that location to do the integral.
+    # Note -- this is unrealistic. For an SED with sharp features like this, you should always
+    # use a tabulated SED to make sure the integrator finds the line. This only works because
+    # we put the line where the integrator would find it. Namely, right at the center.
+    line = galsim.SED(lambda w: 1.0 * (np.abs(w - 550.) < 0.1), 'nm', 'fphotons')
+    image = (psf * line).drawImage(bp, integrator=rule, **kwargs)
+    reference = psf.evaluateAtWavelength(550.).drawImage(**kwargs)
+    assert image.array.sum() > 0
+    np.testing.assert_allclose(image.array / image.array.sum(),
+                               reference.array / reference.array.sum(), atol=1.e-14, rtol=0)
+
+
+@timer
+def test_gl_integration_vs_interpolation():
+    """Compare interpolation with the new sparse Gauss-Legendre integrators.
+
+    The interpolation mechanism was designed to help speed up drawing chromatic objects
+    when the SED and/or bandpass had lots of samples, so the integration became very slow.
+    The new integrators can do the evaluation on a smaller number of samples, so they
+    serve the same purpose as interpolation. And SEDWeightedIntegrator in particular
+    can be much more accurate than the other two for comparable or better speed.
+    """
+    # Make a PSF with atmospheric dispersion and chromatic seeing.
+    bp = bandpass_g
+    psf = galsim.ChromaticAtmosphere(galsim.Kolmogorov(fwhm=0.7),
+                                     base_wavelength=bp.effective_wavelength,
+                                     zenith_angle=45*galsim.degrees,
+                                     parallactic_angle=0*galsim.degrees)
+    sed = galsim.SED('vega.txt', 'nm', 'flambda').withFlux(1., bp)
+    star = psf * sed
+    draw_kwargs = dict(nx=40, ny=40, scale=0.2, dtype=np.float64)
+
+    # The default draw samples the original PSF on the combined SED and bandpass grid.
+    # This is about 10x slower than the interpolated case and over 20x slower than the
+    # non-interpolated GL and SEDWeighted integrations.
+    t0 = time.time()
+    reference = star.drawImage(bp, **draw_kwargs).array
+    t1 = time.time()
+    peak = reference.max()
+    print('peak = ',peak)
+    print('Time for full integration over the SED and bandpass = ',t1-t0)
+
+    # Compare to the Gauss-Legendre integrator.
+    t0 = time.time()
+    gl_image = star.drawImage(bp, integrator='gausslegendre8', **draw_kwargs)
+    t1 = time.time()
+    print('Time for gausslegendre8 integration = ',t1-t0, end='')
+    print('  max diff/peak = ',np.max(np.abs(gl_image.array - reference))/peak)
+    np.testing.assert_allclose(gl_image.array, reference, atol=0.03*peak, rtol=0)
+
+    # Compare to the SED-weighted quadrature. This works much better.
+    t0 = time.time()
+    sedw_image = star.drawImage(bp, integrator='sedweighted8', **draw_kwargs)
+    t1 = time.time()
+    print('Time for sedweighted8 integration = ',t1-t0, end='')
+    print('  max diff/peak = ',np.max(np.abs(sedw_image.array - reference))/peak)
+    np.testing.assert_allclose(sedw_image.array, reference, atol=3.e-6*peak, rtol=0)
+
+    # Compare to 8 equally spaced interpolation images.
+    interp_star = psf.interpolate(np.linspace(bp.blue_limit, bp.red_limit, 8)) * sed
+    t0 = time.time()
+    interp_image = interp_star.drawImage(bp, **draw_kwargs)
+    t1 = time.time()
+    print('Time for regular quad integration with an interpolated profile = ',t1-t0, end='')
+    print('  max diff/peak = ',np.max(np.abs(interp_image.array - reference))/peak)
+    np.testing.assert_allclose(interp_image.array, reference, atol=0.01*peak, rtol=0)
+
+    # The SEDWeightedIntegrator can be used with an interpolated profile. It helps a little
+    # here, but that's not super reliable. In some other scenarios, it doesn't really help.
+    t0 = time.time()
+    interp_sedw_image = interp_star.drawImage(bp, integrator='sedweighted8', **draw_kwargs)
+    t1 = time.time()
+    # Note -- times here are for a second draw, so the cache speeds things up a lot.
+    print('Time for sedweight8 with an interpolated profile = ',t1-t0, end='')
+    print('  max diff/peak = ',np.max(np.abs(interp_sedw_image.array - reference))/peak)
+    np.testing.assert_allclose(interp_sedw_image.array, reference, atol=0.006*peak, rtol=0)
 
 
 if __name__ == "__main__":

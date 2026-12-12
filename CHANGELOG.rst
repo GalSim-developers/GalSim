@@ -41,6 +41,8 @@ New Features
 
 - Added `GaussLegendreIntegrator`, which works well for chromatic PSFs with relatively smooth
   wavelength dependence when the SED and bandpass don't have sharp features.
+- Added `SEDWeightedIntegrator`, which works well for chromatic PSFs with relatively smooth
+  wavelength dependence for tabulated SED and bandpass, which may have sharp features.
 
 
 Performance Improvements
