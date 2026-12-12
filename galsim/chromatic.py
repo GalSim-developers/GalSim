@@ -331,6 +331,17 @@ class ChromaticObject:
         more accurate final flux values.  You can disable this feature by setting
         ``use_exact_sed = False``.
 
+        .. note::
+
+            There is some subtlety to the interaction between an interpolation and a supplied
+            SED when photon shooting. The intended usage is to put the SED on the source and
+            convolve by an interpolated PSF: ``Convolve(source * sed, psf.interpolate(wave))``.
+            Use a `DeltaFunction` source for a star.
+
+            Interpolating a profile with an applied SED (``(psf * sed).interpolate(waves)``)
+            will not produce the correct correlation between the photon positions and wavelengths,
+            so this pattern is not recommended.
+
         The speedup involved in using interpolation depends in part on the bandpass used for
         rendering (since that determines how many full profile evaluations are involved in rendering
         the image).  However, for `ChromaticAtmosphere` with simple profiles like `Kolmogorov`, the
@@ -2264,14 +2275,25 @@ class ChromaticTransformation(ChromaticObject):
         """
         if self.sed.dimensionless:
             raise GalSimSEDError("Can only draw ChromaticObjects with spectral SEDs.", self.sed)
-        if self.interpolated:
+        phot = kwargs.get('method') == 'phot'
+        if self.interpolated and phot and self.original.dimensionless:
+            # Sample the stellar SED first, then apply the interpolated PSF at each wavelength.
+            psf = ChromaticTransformation(self.original, jac=self._jac, offset=self._offset,
+                                          gsparams=self.gsparams, propagate_gsparams=False)
+            sed = self._flux_ratio
+            if self._redshift is not None:
+                sed = sed.atRedshift(self._redshift)
+            star = convolve.Convolve(DeltaFunction() * sed, psf, gsparams=self.gsparams)
+            image = star.drawImage(bandpass, image=image, integrator=integrator, **kwargs)
+        elif self.interpolated:
             # Use the wavelengths at which we interpolated the profile rather than draw this at
             # new wavelengths. The implementation below would be both inefficient and inaccurate
             # compared to using the interpolation wavelengths.
             integrator = integ.resolve_integrator(integrator, self, bandpass)
             prof = self.integratedProfile(integrator, bandpass, gsparams=self.gsparams)
+            self._add_photon_ops(kwargs, bandpass=bandpass)
             image = prof.drawImage(image=image, **kwargs)
-        elif kwargs.get('method',None) == 'phot':
+        elif phot:
             flux = self.calculateFlux(bandpass)
             wave0, prof0 = self._fiducial_profile(bandpass)
             if self.ref_sed(wave0) == 0:
