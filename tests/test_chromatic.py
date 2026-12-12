@@ -3710,6 +3710,8 @@ def test_save_photons():
     atm = galsim.ChromaticAtmosphere(galsim.Kolmogorov(fwhm=0.9), base_wavelength=500.0,
                                      zenith_angle=20 * galsim.degrees)
 
+    waves = np.linspace(500, 900, 5)
+    interp_atm = atm.interpolate(waves)
     objs = [
         airy * star_sed,
         optical * star_sed,
@@ -3717,8 +3719,10 @@ def test_save_photons():
         disk * disk_SED.atRedshift(1.1),
         (bulge * bulge_SED + disk * disk_SED),
         galsim.Convolve(disk * disk_SED, optical, atm),
-        galsim.Convolve(disk * disk_SED, atm.interpolate(np.linspace(500,900,5))),
-        (atm * star_sed).interpolate(np.linspace(500,900,5)),
+        galsim.Convolve(disk * disk_SED, interp_atm),
+        (atm * star_sed).interpolate(waves),
+        atm * star_sed,
+        interp_atm * star_sed,
     ]
 
     flux = 1000
@@ -3727,6 +3731,7 @@ def test_save_photons():
         obj = obj.withFlux(flux, bandpass)
         image = obj.drawImage(bandpass=bandpass, method="phot",
                               n_photons=flux, save_photons=True,
+                              photon_ops=[galsim.ScaleWavelength(2)],
                               scale=0.05, nx=32, ny=32, rng=rng)
         assert hasattr(image, 'photons')
         assert len(image.photons) == flux
@@ -3736,6 +3741,11 @@ def test_save_photons():
         # Only the expectation value is right, and we're not shooting many photons here.
         assert np.allclose(np.sum(image.photons.flux), flux, rtol=0.1)
 
+        # Check that the photons have wavelengths and that they were sampled before the given
+        # photon_ops, which here multiply them by 2.
+        assert np.all(image.photons.wavelength >= 2 * bandpass.blue_limit)
+        assert np.all(image.photons.wavelength <= 2 * bandpass.red_limit)
+
         # Sometimes there is a different path when n_photons is not given, so check that too.
         image = obj.drawImage(bandpass=bandpass, method="phot",
                               save_photons=True,
@@ -3743,6 +3753,15 @@ def test_save_photons():
         assert hasattr(image, 'photons')
         print(np.sum(image.photons.flux))
         assert np.allclose(np.sum(image.photons.flux), flux, rtol=0.1)
+
+    # An explicit wavelength sampler should give the same photons as the automatic one.
+    star = galsim.DeltaFunction() * star_sed
+    obj = galsim.Convolve(star, interp_atm)
+    kwargs = dict(method='phot', n_photons=1000, save_photons=True)
+    auto = obj.drawImage(bandpass, rng=galsim.BaseDeviate(1234), **kwargs)
+    sampler = galsim.WavelengthSampler(star_sed, bandpass)
+    explicit = obj.drawImage(bandpass, rng=galsim.BaseDeviate(1234), photon_ops=[sampler], **kwargs)
+    assert explicit.photons == auto.photons
 
 
 @timer

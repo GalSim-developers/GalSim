@@ -517,6 +517,24 @@ class ChromaticObject:
             image.added_flux = added_flux
         return image
 
+    def _add_photon_ops(self, kwargs, ops=(), *, bandpass=None):
+        existing = kwargs.get('photon_ops') or []
+
+        # If the kwargs already have a WavelengthSampler, then add the ops after that.
+        for i, op in enumerate(existing):
+            if isinstance(op, WavelengthSampler):
+                if ops:
+                    kwargs['photon_ops'] = [*existing[:i+1], *ops, *existing[i+1:]]
+                return
+
+        # If not, we'll add the ops to the start of the photon_ops list.
+        # And include a wavelength sampler first to make sure the ops have the wavelength
+        # information they will need.
+        if bandpass is not None and (ops or existing):
+            ops = [WavelengthSampler(self.sed, bandpass), *ops]
+        if ops:
+            kwargs['photon_ops'] = [*ops, *existing]
+
     def drawImage(self, bandpass, image=None, integrator='quadratic', *,
                   integrate_images=False, **kwargs):
         """Base implementation for drawing an image of a `ChromaticObject`.
@@ -597,12 +615,7 @@ class ChromaticObject:
         if self.sed.dimensionless:
             raise GalSimSEDError("Can only draw ChromaticObjects with spectral SEDs.", self.sed)
 
-        # If there are photon ops, they'll probably need valid wavelengths, so add
-        # WavelengthSampler as the first op in the list (if one isn't already present).
-        if (kwargs.get('photon_ops', None)
-            and not any([isinstance(p,WavelengthSampler) for p in kwargs['photon_ops']])):
-            wave_sampler = WavelengthSampler(self.sed, bandpass)
-            kwargs['photon_ops'] = [wave_sampler] + kwargs['photon_ops']
+        self._add_photon_ops(kwargs, bandpass=bandpass)
 
         # If the wavelength dependence is separable, just integrate the normalization.
         if self.separable:
@@ -1682,6 +1695,7 @@ class InterpolatedChromaticObject(ChromaticObject):
         prof = self.integratedProfile(integrator, bandpass, gsparams=self.gsparams)
         if image is not None:
             image, _, _ = self.setupImage(bandpass, image, kwargs.copy())
+        self._add_photon_ops(kwargs, bandpass=bandpass)
         image = prof.drawImage(image=image, **kwargs)
 
         # Store the last bandpass and wcs in case needed for correlated noise.
@@ -2284,18 +2298,18 @@ class ChromaticTransformation(ChromaticObject):
                 assert sed.spectral  # This must be true here.
                 if self._redshift is not None:
                     sed = sed.atRedshift(self._redshift)
-                kwargs['photon_ops'] = [psf] + kwargs.get('photon_ops', [])
+                self._add_photon_ops(kwargs, [psf])
                 image = (DeltaFunction() * sed).drawImage(bandpass, image=image, **kwargs)
             else:
                 # If the original is spectral, then treat the transformation as a photon_op.
                 ops = [self._photon_op]
                 if g != 1.0:
                     ops = ops + [ScaleFlux(g)]
-                ops = ops + kwargs.pop('photon_ops', [])
+                self._add_photon_ops(kwargs, ops)
                 gal = self.original
                 if self._redshift is not None:
                     gal = gal._atRedshift(self._redshift)
-                image = gal.drawImage(bandpass, image=image, photon_ops=ops, **kwargs)
+                image = gal.drawImage(bandpass, image=image, **kwargs)
         else:
             image = ChromaticObject.drawImage(self, bandpass, image, integrator,
                                               integrate_images=integrate_images, **kwargs)
@@ -3128,7 +3142,7 @@ class ChromaticConvolution(ChromaticObject):
             gals = [obj for obj in self.obj_list if obj.spectral]
             assert len(gals) == 1  # Should have been checked by constructor.
             gal = gals[0]
-            kwargs['photon_ops'] = psfs + kwargs.get('photon_ops', [])
+            self._add_photon_ops(kwargs, psfs)
 
             # Need to calculate n_photons now using the fiducial profile, not gal, in case the
             # PSF has an interpolated image (e.g. OpticalPSF) which needs more photons.
@@ -3179,6 +3193,7 @@ class ChromaticConvolution(ChromaticObject):
         # Finally, convolve and draw.
         final_prof = convolve.Convolve(sep_profs, gsparams=self._gsparams,
                                        propagate_gsparams=self._propagate_gsparams)
+        self._add_photon_ops(kwargs, bandpass=bandpass)
         image = final_prof.drawImage(image=image, **kwargs)
 
         self._last_bp = bandpass
