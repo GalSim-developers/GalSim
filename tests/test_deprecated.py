@@ -846,6 +846,17 @@ def test_atredshift():
     np.testing.assert_allclose(image1.array, image3.array, atol=1.e-5)
     check_pickle(final1)
 
+    # Photon shooting an interpolated profile works the same way with the old redshift method
+    # as putting that on the SED.
+    waves = np.linspace(bandpass.blue_limit, bandpass.red_limit, 5)
+    interp_psf = psf.interpolate(waves)
+    legacy = check_dep((interp_psf * bulge_SED).atRedshift, 1.7)
+    expected = interp_psf * bulge_SED.atRedshift(1.7)
+    kwargs = dict(method='phot', n_photons=1000, save_photons=True, nx=64, ny=64, scale=0.2)
+    image1 = legacy.drawImage(bandpass, rng=galsim.BaseDeviate(1234), **kwargs)
+    image2 = expected.drawImage(bandpass, rng=galsim.BaseDeviate(1234), **kwargs)
+    assert image1.photons == image2.photons
+
     # ChromaticSum
     gal1 = gal * bulge_SED + gal.dilate(1.3) * disk_SED
     gal2 = gal * bulge_SED.atRedshift(1.7) + gal.dilate(1.3) * disk_SED.atRedshift(1.7)

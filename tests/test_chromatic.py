@@ -2812,6 +2812,13 @@ def test_chromatic_zero_flux_density():
     expected = 50.0 * galsim.Convolve(gal.shift(-0.25, 0.0), psf)
     np.testing.assert_allclose(image.array, expected.drawImage(**kwargs).array, atol=1.e-12)
 
+    # A separable draw with this SED cannot find any non-zero wavelengths to use for
+    # normalization, so it raises an error.
+    blue_source = gal * (sed * transmission)
+    assert blue_source.calculateFlux(bp) == 50.0
+    with assert_raises(galsim.GalSimError):
+        blue_source.drawImage(bp)
+
     # Now test an SED that is zero throughout the band and positive on either side.
     bp = galsim.Bandpass('1', 'nm', blue_limit=500.0, red_limit=600.0)
     table = galsim.LookupTable([400.0, 500.0, 600.0, 700.0], [1.0, 0.0, 0.0, 1.0], 'linear')
