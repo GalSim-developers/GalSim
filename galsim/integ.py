@@ -261,12 +261,11 @@ class ChromaticIntegrator:
         # It scales the weights by a constant normalization factor that gets the flux right.
         if flux_factor is not None:
             sed = sed * flux_factor
-        if sed.spectral:
-            sampled_flux = np.sum(weights * sed(waves))
-            if sampled_flux != 0:
-                flux = sed.calculateFlux(bandpass)
-                if flux != 0:
-                    weights *= flux / sampled_flux
+        sampled_flux = np.sum(weights * sed(waves))
+        if sampled_flux != 0:
+            flux = sed.integrate(bandpass)
+            if flux != 0:
+                weights *= flux / sampled_flux
         return waves, weights
 
 
