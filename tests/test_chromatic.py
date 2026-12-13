@@ -2790,34 +2790,43 @@ def test_chromatic_zero_flux_density():
     assert img1.array.sum() > 0
     assert img2.array.sum() > 0
 
-    # When there are not wavelength samples, the code only tries the band effective wavelength,
-    # so here it cannot find a fiducial wavelength with non-zero flux.
-    # However, It still manages to draw a valid image.
-    # This case uses the same shape SED as blue_flux above, but without waves.
-    bp = galsim.Bandpass('1', 'nm', blue_limit=500.0, red_limit=600.0)
-    transmission = galsim.SED(lambda wave: 1.0 * (wave < 550.0), 'nm', '1')
-    psf = galsim.Gaussian(sigma=0.2)
+    # When the SED and Bandpass aren't tabulated, things get more difficult.
+    # A separable draw with an SED that includes either end or the middle works fine.
     gal = galsim.Gaussian(sigma=0.5)
-    sed = galsim.SED('1', 'nm', 'fphotons')
-    source = (gal * sed).shift(dx=lambda wave: (wave - 550.0) / 100.0, dy=0.0)
-    obj = galsim.Convolve(source, psf * transmission)
+    bp = galsim.Bandpass('1', 'nm', blue_limit=500.0, red_limit=600.0)
+    blue_sed = galsim.SED(lambda wave: 1.0 * (wave < 550), 'nm', 'fphotons')
+    green_sed = galsim.SED(lambda wave: 1.0 * ((525 < wave) & (wave < 575)), 'nm', 'fphotons')
+    red_sed = galsim.SED(lambda wave: 1.0 * (wave > 550), 'nm', 'fphotons')
+    kwargs = dict(nx=32, ny=32, scale=0.2, dtype=np.float64)
+    expected = (50.0 * gal).drawImage(**kwargs)
+    for half_sed in (blue_sed, green_sed, red_sed):
+        image = (gal * half_sed).drawImage(bp, **kwargs)
+        np.testing.assert_allclose(image.array, expected.array, atol=1.e-12, rtol=0)
 
-    # The only fiducial wavelength candidate is 550 nm, where the sed is 0.
+    # However, if a non-tabulated SED is zero at both ends and the middle, then the flux
+    # can end up non-zero, but the code for the separable case cannot find a wavelength to
+    # use for the normalization. (This is pretty pathological, tbh.)
+    interior_sed = galsim.SED(lambda wave: 1.0 * ((500 < wave) & (wave < 550.0)), 'nm', 'fphotons')
+    interior_source = gal * interior_sed
+    assert interior_source.calculateFlux(bp) == 50.0
+    with assert_raises(galsim.GalSimError):
+        interior_source.drawImage(bp)
+
+    # For a similar case with non-separable component, the code does manage to draw a valid
+    # image, even though all the fiducial wavelength candidates are zero. The PSF transmission
+    # is zero at all three fiducial wavelengths, so the code integrates the full convolution.
     # Using a midpoint rule with N=2, the integral uses wave=525 and 575.
     # The former is non-zero, where the galaxy is shifted by -0.25 arcsec.
     # The flux is 50 from the integral of 1 from 500 to 550 nm.
+    transmission = galsim.SED(lambda wave: 1.0 * ((500 < wave) & (wave < 550)), 'nm', '1')
+    psf = galsim.Gaussian(sigma=0.2)
+    sed = galsim.SED('1', 'nm', 'fphotons')
+    source = (gal * sed).shift(dx=lambda wave: (wave - 550) / 100, dy=0)
+    obj = galsim.Convolve(source, psf * transmission)
     rule = galsim.integ.UniformIntegrator(galsim.integ.midptRule, N=2, use_endpoints=False)
-    kwargs = dict(nx=32, ny=32, scale=0.2, dtype=np.float64)
     image = obj.drawImage(bp, integrator=rule, **kwargs)
-    expected = 50.0 * galsim.Convolve(gal.shift(-0.25, 0.0), psf)
+    expected = 50 * galsim.Convolve(gal.shift(-0.25, 0), psf)
     np.testing.assert_allclose(image.array, expected.drawImage(**kwargs).array, atol=1.e-12)
-
-    # A separable draw with this SED cannot find any non-zero wavelengths to use for
-    # normalization, so it raises an error.
-    blue_source = gal * (sed * transmission)
-    assert blue_source.calculateFlux(bp) == 50.0
-    with assert_raises(galsim.GalSimError):
-        blue_source.drawImage(bp)
 
     # Now test an SED that is zero throughout the band and positive on either side.
     bp = galsim.Bandpass('1', 'nm', blue_limit=500.0, red_limit=600.0)
