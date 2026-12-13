@@ -1363,11 +1363,12 @@ def test_stepk_maxk():
     print('stepk = ',raw_int_im.stepk)
     print('maxk = ',raw_int_im.maxk)
     print('2pi/image_size = ',2.*np.pi/(n*scale))
-    print('krange/pixel_scale = ',galsim.Quintic().krange/scale)
+    expected_maxk = galsim.Lanczos(7).krange / scale
+    print('krange/pixel_scale = ',expected_maxk)
     np.testing.assert_allclose(raw_int_im.stepk, 2*np.pi/(n*scale), rtol=0.01,
                                err_msg="Raw stepk value not as expected")
-    np.testing.assert_allclose(raw_int_im.maxk, galsim.Quintic().krange/scale, rtol=0.01,
-                               err_msg="Raw stepk value not as expected")
+    np.testing.assert_allclose(raw_int_im.maxk, expected_maxk, rtol=0.01,
+                               err_msg="Raw maxk value not as expected")
 
     # Now check that we can force the value to be something else
     mult_val = 0.9

@@ -3661,7 +3661,8 @@ def test_save_photons():
         (atm * star_sed).interpolate(np.linspace(500,900,5)),
     ]
 
-    flux = 1000
+    # Use enough photons in both drawing paths to resolve the net flux of signed profiles.
+    flux = 20_000
     for obj in objs:
         print('obj = ',obj)
         obj = obj.withFlux(flux, bandpass)
