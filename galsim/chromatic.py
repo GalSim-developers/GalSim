@@ -272,7 +272,8 @@ class ChromaticObject:
             return bpwave, prof0
 
         candidate_waves = np.concatenate(
-            [np.array([0.5 * (bandpass.blue_limit + bandpass.red_limit)]),
+            [np.array([0.5 * (bandpass.blue_limit + bandpass.red_limit),
+                       bandpass.blue_limit, bandpass.red_limit]),
              bandpass.wave_list,
              self.wave_list])
         # Prioritize wavelengths near the bandpass effective wavelength.
