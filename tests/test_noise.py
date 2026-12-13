@@ -320,6 +320,7 @@ def test_variable_gaussian_noise():
     var = np.var(big_im.array)
     print('variance = ',var)
     print('getVar = ',big_vgn.var_image.array.mean())
+    # Test at 0 decimal places, which is about 1.5 sigma of the expected Poisson variation.
     np.testing.assert_almost_equal(
             var, big_vgn.var_image.array.mean(), 0,
             err_msg='Realized variance for VariableGaussianNoise did not match var_image')
