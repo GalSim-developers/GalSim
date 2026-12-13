@@ -813,6 +813,12 @@ class SED:
     def calculateFlux(self, bandpass):
         """Return the flux (photons/cm^2/s) of the `SED` through the `Bandpass` bandpass.
 
+        .. note::
+
+            This function requires the SED to be spectral, since that's the only kind of
+            SED for which a flux is really defined. The equivalent functionality for
+            dimensionless SEDs is `SED.integrate`.
+
         Parameters:
             bandpass:   A `Bandpass` object representing a filter, or None to compute the
                         bolometric flux.  For the bolometric flux the integration limits will be
@@ -824,6 +830,18 @@ class SED:
         """
         if self.dimensionless:
             raise GalSimSEDError("Cannot calculate flux of dimensionless SED.", self)
+        return self.integrate(bandpass)
+
+    def integrate(self, bandpass):
+        """Integrate the product of the SED and the bandpass throughput over wavelength.
+
+        Parameters:
+            bandpass:   A `Bandpass` defining the throughput and wavelength limits, or None
+                        to use unit throughput in the range (0, infinity).
+
+        Returns:
+            The integral in photons/cm^2/s for a spectral SED, or nm for a dimensionless SED.
+        """
         if bandpass is None: # compute bolometric flux
             bandpass = Bandpass(lambda w: 1., 'nm', blue_limit=0., red_limit=SED._bolo_max_wave)
         if len(bandpass.wave_list) > 0 or len(self.wave_list) > 0:

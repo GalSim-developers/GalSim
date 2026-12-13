@@ -3854,6 +3854,13 @@ def test_gauss_legendre_integrator():
     assert_raises(galsim.GalSimValueError, galsim.integ.GaussLegendreIntegrator, 0)
     assert_raises(galsim.GalSimValueError, galsim.integ.GaussLegendreIntegrator, -5)
 
+    # Integrating a dimensionless PSF also preserves its band integral. The quadratic
+    # term vanishes at the midpoint but has mean 1/3 over the full band.
+    response = galsim.SED(lambda w: 1 + ((w - 600) / 200)**2, 'nm', '1')
+    psf = galsim.Gaussian(sigma=sigma) * response
+    profile = psf.integratedProfile(galsim.integ.GaussLegendreIntegrator(1), bandpass)
+    np.testing.assert_allclose(profile.flux, expected_flux * (1 + 1/3), rtol=1.e-14)
+
     # N=1 is allowed, but probably not super useful. It's equivalent to a midpoint rule.
     # In this case, that's the unshifted Gaussian.
     midpoint_reference = expected_flux * np.outer(y_density, y_density)
