@@ -2219,6 +2219,11 @@ def test_ChromaticOpticalPSF(run_slow):
                                       pupil_plane_im=pupil_plane_im)
     check_pickle(psf2)
 
+    # Evaluating at the fiducial wavelength uses the supplied pupil image.
+    expected = galsim.OpticalPSF(lam=lam, diam=diam, aper=psf2._aper,
+                                 aberrations=psf2.aberrations, interpolant='lanczos15')
+    assert psf2.evaluateAtWavelength(lam) == expected
+
     # And some invalid options.
     with assert_raises(galsim.GalSimIncompatibleValuesError):
         galsim.ChromaticOpticalPSF(lam=lam, diam=diam, aberrations=aberrations, lam_over_diam=0.02)
@@ -2537,7 +2542,8 @@ def test_phot(run_slow):
 
         assert hasattr(im5, 'photons')
         assert len(im5.photons) == flux
-        assert np.allclose(np.sum(im5.photons.flux), calc_flux, rtol=1.e-3)
+        # 2e-3 is about 2 sigma
+        np.testing.assert_allclose(np.sum(im5.photons.flux), calc_flux, rtol=2.e-3)
 
         # Check that n_photons=1 doesn't do something bad, like produce NaNs.
         (obj/flux).drawImage(bandpass, image=im5, method='phot', rng=rng, n_photons=1,

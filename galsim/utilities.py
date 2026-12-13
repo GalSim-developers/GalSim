@@ -1179,7 +1179,8 @@ def merge_sorted(arrays):
 def combine_wave_list(*args):
     """Combine wave_list attributes of all objects in obj_list while respecting blue_limit and
     red_limit attributes.  Should work with any combination of `SED`, `Bandpass`, and
-    `ChromaticObject` instances.
+    `ChromaticObject` instances. If an object has no explicit limits, the first and last
+    samples define its wavelength range. An empty list supplies no limits.
 
     Parameters:
         obj_list:   List of `SED`, `Bandpass`, or `ChromaticObject` instances.
@@ -1196,16 +1197,14 @@ def combine_wave_list(*args):
     if len(args) == 0:
         return np.array([], dtype=float), 0.0, np.inf
 
-    if len(args) == 1:
-        obj = args[0]
-        return obj.wave_list, getattr(obj, 'blue_limit', 0.0), getattr(obj, 'red_limit', np.inf)
-
-    blue_limit = np.max([getattr(obj, 'blue_limit', 0.0) for obj in args])
-    red_limit = np.min([getattr(obj, 'red_limit', np.inf) for obj in args])
+    waves = [np.asarray(obj.wave_list) for obj in args]
+    blue_limit = max(getattr(obj, 'blue_limit', w[0] if len(w) else 0.0)
+                     for obj, w in zip(args, waves))
+    red_limit = min(getattr(obj, 'red_limit', w[-1] if len(w) else np.inf)
+                    for obj, w in zip(args, waves))
     if blue_limit > red_limit:
         raise GalSimError("Empty wave_list intersection.")
 
-    waves = [np.asarray(obj.wave_list) for obj in args]
     waves = [w[(blue_limit <= w) & (w <= red_limit)] for w in waves]
     # Make sure both limits are included in final list
     if any(len(w) > 0 for w in waves):
