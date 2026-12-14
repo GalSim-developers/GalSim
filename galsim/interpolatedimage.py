@@ -598,12 +598,13 @@ class InterpolatedImage(GSObject):
         # units required by the C++ layer below.  Also note that profile recentering for even-sized
         # images (see the ._adjust_offset step below) leads to automatic reduction of stepK slightly
         # below what is provided here, while maxK is preserved.
+        self._flux_radius = None
         if _force_stepk > 0.:
             return _force_stepk
         elif calculate_stepk:
             thresh = (1.-self.gsparams.folding_threshold) * self._image_flux
-            R = _galsim.CalculateSizeContainingFlux(self._image._image, thresh)
-            stepk = self._getSimpleStepK(R)
+            self._flux_radius = _galsim.CalculateSizeContainingFlux(self._image._image, thresh)
+            stepk = self._getSimpleStepK(self._flux_radius)
             max_stepk = 0. if calculate_stepk is True else float(calculate_stepk)
             return min(stepk, max_stepk) if max_stepk > 0. else stepk
         else:
@@ -809,6 +810,7 @@ def _InterpolatedImage(image, x_interpolant=Lanczos(7), k_interpolant=Quintic(),
     ret._pad_image = ret._image
 
     ret._calculate_stepk = ret._calculate_maxk = False
+    ret._flux_radius = None
     ret._force_stepk = force_stepk
     ret._force_maxk = force_maxk
     if force_stepk == 0.:

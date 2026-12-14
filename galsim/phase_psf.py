@@ -1323,7 +1323,12 @@ class PhaseScreenPSF(GSObject):
 
         if not self._suppress_warning:
             specified_stepk = 2*np.pi/(self._img.array.shape[0]*self.scale)
-            observed_stepk = ii.stepk
+            if ii._flux_radius is not None:
+                # Check whether the sampled PSF fits in the wavefront FFT field of view.
+                # The interpolant's support only affects subsequent draws of this image.
+                observed_stepk = np.pi/(ii._flux_radius*self.scale)
+            else:
+                observed_stepk = ii.stepk
 
             if observed_stepk < specified_stepk:
                 galsim_warn(
