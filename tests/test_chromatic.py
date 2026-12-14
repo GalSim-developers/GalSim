@@ -2443,7 +2443,7 @@ def test_phot(run_slow):
                                        geometric_shooting=True)
     psf8b = galsim.ChromaticOpticalPSF(lam=bandpass.effective_wavelength, diam=diam,
                                        aberrations=ab2, obscuration=obscuration,
-                                       nstruts=6, geometric_shooting=True)
+                                       geometric_shooting=True)
     psf8 = 0.7 * psf8a + 0.3 * psf8b
 
     for psf in [psf1, psf2, psf3, psf4, psf5, psf6, psf7, psf8]:

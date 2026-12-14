@@ -3819,11 +3819,13 @@ class ChromaticOpticalPSF(ChromaticObject):
                     lam=wave, diam=self.diam,
                     aberrations=self.aberrations*wave_factor, scale_unit=self.scale_unit,
                     _force_stepk=self._stepk*wave_factor, _force_maxk=self._maxk*wave_factor,
+                    geometric_shooting=self.geometric_shooting,
                     gsparams=self.gsparams, aper=aper, interpolant=self.interpolant)
         else:
             ret = OpticalPSF(
                     lam=wave, diam=self.diam,
                     aberrations=self.aberrations*wave_factor, scale_unit=self.scale_unit,
+                    geometric_shooting=self.geometric_shooting,
                     gsparams=self.gsparams, aper=aper, interpolant=self.interpolant)
             self._stepk = ret.stepk / wave_factor
             self._maxk = ret.maxk / wave_factor
