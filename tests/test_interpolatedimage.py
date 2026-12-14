@@ -757,7 +757,10 @@ def test_operations():
     # Make some nontrivial image
     im = galsim.fits.read('./real_comparison_images/test_images.fits') # read in first real galaxy
                                                                        # in test catalog
-    int_im = galsim.InterpolatedImage(im)
+    # RealGalaxy uses SincInterpolant, which is valid, since it will draw using fft.
+    # That's not possible for real-space draws, so use a very high order Lanczos instead.
+    # This test shows that with high enough order interpolant, the operations are accurate.
+    int_im = galsim.InterpolatedImage(im, x_interpolant='lanczos25')
     orig_mom = im.FindAdaptiveMom()
 
     # Magnify by some amount and make sure change is as expected
