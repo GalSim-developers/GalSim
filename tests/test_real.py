@@ -177,6 +177,9 @@ def test_real_galaxy_ideal():
     assert_raises(ValueError, galsim.RealGalaxy, rgc, index=ind_fake, random=True)
     assert_raises(ValueError, galsim.RealGalaxy, rgc, id=0, random=True)
 
+    assert_raises(galsim.GalSimRangeError, galsim.RealGalaxy, rgc, index=ind_fake, pad_factor=0.)
+    assert_raises(galsim.GalSimRangeError, galsim.RealGalaxy, rgc, index=ind_fake, pad_factor=-1.)
+
     # Different RNGs give different random galaxies.
     rg_3 = galsim.RealGalaxy(rgc, random=True, rng=galsim.BaseDeviate(12345))
     rg_4 = galsim.RealGalaxy(rgc, random=True, rng=galsim.BaseDeviate(67890))
