@@ -593,11 +593,12 @@ def test_ne(run_slow):
             crg1,
             crg1.shear(g1=0.1,g2=0.3),
             crg2,
+            galsim.ChromaticRealGalaxy([f606w_cat, f814w_cat], index=0, x_interpolant='Linear'),
             galsim.ChromaticRealGalaxy([f606w_cat, f814w_cat], index=0, k_interpolant='Linear'),
             covspec1,
             covspec2]
     check_all_diff(objs)
-    for obj in objs[:-5]:
+    for obj in objs[:-6]:
         check_pickle(obj)
 
     # CovarianceSpectrum and ChromaticRealGalaxy are both reprable, but their reprs are rather
