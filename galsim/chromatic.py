@@ -42,6 +42,7 @@ from .errors import GalSimIncompatibleValuesError, GalSimNotImplementedError, ga
 from .photon_array import WavelengthSampler, PhotonArray, PhotonOp, ScaleFlux
 from .random import BaseDeviate, UniformDeviate, BinomialDeviate, PoissonDeviate
 from .shear import Shear, _Shear
+from .interpolant import SincInterpolant
 from .interpolatedimage import InterpolatedImage
 from .angle import AngleUnit, arcsec, radians
 from .airy import Airy
@@ -446,7 +447,8 @@ class ChromaticObject:
             bandpass = Bandpass(_LookupTable(wave_list, bandpass(wave_list), 'linear'), 'nm')
         return integrator, bandpass
 
-    def _get_effective_prof(self, bandpass, iimult, integrator, gsparams, flux_ratio=None):
+    def _get_effective_prof(self, bandpass, iimult, integrator, gsparams, flux_ratio=None,
+                            *, x_interpolant=None):
         """Integrate this profile with an additional SED weight supplied by outer transformations."""
         obj = self if flux_ratio is None else self * flux_ratio
         # Get the actual integrator object, and maybe adjust the bandpass if necessary.
@@ -486,7 +488,7 @@ class ChromaticObject:
                                           {'method': 'no_pixel'})
 
         # Use the calculated stepk, maxk directly here.
-        return InterpolatedImage(effective_prof_image, gsparams=gsparams,
+        return InterpolatedImage(effective_prof_image, gsparams=gsparams, x_interpolant=x_interpolant,
                                  _force_stepk=stepk, _force_maxk=maxk)
 
     def drawImage(self, bandpass, image=None, integrator='quadratic', **kwargs):
@@ -1577,7 +1579,8 @@ class InterpolatedChromaticObject(ChromaticObject):
             temp.scaleFlux(len(temp)/len(photons))
             photons._copyFrom(temp, use, slice(None))
 
-    def _get_effective_prof(self, bandpass, iimult, integrator, gsparams, flux_ratio=None):
+    def _get_effective_prof(self, bandpass, iimult, integrator, gsparams, flux_ratio=None,
+                            *, x_interpolant=None):
         # Integrate on the stored grid without resampling it.
         return self._get_interp_image(bandpass, integrator=integrator, _flux_ratio=flux_ratio)
 
@@ -2196,19 +2199,21 @@ class ChromaticTransformation(ChromaticObject):
 
         return ChromaticTransformationPhotonOp(self)
 
-    def _get_effective_prof(self, bandpass, iimult, integrator, gsparams, flux_ratio=None):
+    def _get_effective_prof(self, bandpass, iimult, integrator, gsparams, flux_ratio=None,
+                            *, x_interpolant=None):
         # If we just have a regular (not chromatic) transformation, we get just apply it again
         # to the effective profile of the original object.
         if not self.chromatic and self._redshift is None:
             flux_ratio = self._flux_ratio if flux_ratio is None else flux_ratio * self._flux_ratio
             prof = self.original._get_effective_prof(
-                bandpass, iimult, integrator, gsparams, flux_ratio)
+                bandpass, iimult, integrator, gsparams, flux_ratio, x_interpolant=x_interpolant)
             return transform.Transform(prof, jac=self._jac, offset=_PositionD(*self._offset),
                                        gsparams=self._gsparams,
                                        propagate_gsparams=self._propagate_gsparams)
         else:
             # Otherwise, use the more general implementation in ChromaticObject.
-            return super()._get_effective_prof(bandpass, iimult, integrator, gsparams, flux_ratio)
+            return super()._get_effective_prof(bandpass, iimult, integrator, gsparams, flux_ratio,
+                                               x_interpolant=x_interpolant)
 
     def drawImage(self, bandpass, image=None, integrator='quadratic', **kwargs):
         """
@@ -3129,13 +3134,15 @@ class ChromaticConvolution(ChromaticObject):
 
         # Collapse inseparable profiles and chromatic normalizations into one effective profile
         # Note that at this point, insep_obj.sed should *not* be None.
+        # Use Sinc when the effective profile will be convolved in Fourier space.
+        x_interpolant = SincInterpolant() if sep_profs else None
         effective_prof = ChromaticConvolution._effective_prof_cache(
-                insep_obj, bandpass, iimult, integrator, self._gsparams)
+                insep_obj, bandpass, iimult, integrator, self._gsparams, x_interpolant)
 
         # append effective profile to separable profiles (which should all be GSObjects)
         sep_profs.append(effective_prof)
         # finally, convolve and draw.
-        final_prof = convolve.Convolve(sep_profs, gsparams=self._gsparams,
+        final_prof = convolve.Convolve(sep_profs, gsparams=self._gsparams, real_space=False,
                                        propagate_gsparams=self._propagate_gsparams)
         image = final_prof.drawImage(image=image, **kwargs)
         self._last_wcs = image.wcs
@@ -3160,8 +3167,8 @@ class ChromaticConvolution(ChromaticObject):
 
 
 ChromaticConvolution._effective_prof_cache = utilities.LRU_Cache(
-    lambda obj, bandpass, iimult, integrator, gsparams: obj._get_effective_prof(
-        bandpass, iimult, integrator, gsparams), maxsize=10)
+    lambda obj, bandpass, iimult, integrator, gsparams, x_interpolant: obj._get_effective_prof(
+        bandpass, iimult, integrator, gsparams, x_interpolant=x_interpolant), maxsize=10)
 
 
 class ChromaticDeconvolution(ChromaticObject):
