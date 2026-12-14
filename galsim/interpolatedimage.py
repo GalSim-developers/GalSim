@@ -601,19 +601,14 @@ class InterpolatedImage(GSObject):
         if _force_stepk > 0.:
             return _force_stepk
         elif calculate_stepk:
-            if calculate_stepk is True:
-                im = self._image
-            else:
-                # If not a bool, then value is max_stepk
-                R = int(math.ceil(math.pi / calculate_stepk))
-                b = _BoundsI(-R, R, -R, R)
-                b = self._image.bounds & b
-                im = self._image[b]
             thresh = (1.-self.gsparams.folding_threshold) * self._image_flux
             R = _galsim.CalculateSizeContainingFlux(self._image._image, thresh)
+            stepk = self._getSimpleStepK(R)
+            max_stepk = 0. if calculate_stepk is True else float(calculate_stepk)
+            return min(stepk, max_stepk) if max_stepk > 0. else stepk
         else:
             R = np.max(self._image.array.shape) / 2. - 0.5
-        return self._getSimpleStepK(R)
+            return self._getSimpleStepK(R)
 
     def _getSimpleStepK(self, R):
         min_scale = self._wcs._minScale()
@@ -630,13 +625,12 @@ class InterpolatedImage(GSObject):
         elif calculate_maxk:
             self._maxk = 0.
             self._sbp
-            if calculate_maxk is True:
-                self._sbii.calculateMaxK(0.)
-            else:
-                # If not a bool, then value is max_maxk
-                self._sbii.calculateMaxK(float(calculate_maxk))
+            max_maxk = 0. if calculate_maxk is True else float(calculate_maxk)
+            self._sbii.calculateMaxK(max_maxk * max_scale)
             self.__dict__.pop('_sbp')  # Need to remake it.
-            return self._sbii.maxK() / max_scale
+            maxk = self._sbii.maxK() / max_scale
+            # The estimate can include one bin beyond the search limit.
+            return min(maxk, max_maxk) if max_maxk > 0. else maxk
         else:
             return self._x_interpolant.krange / max_scale
 

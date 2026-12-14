@@ -1422,6 +1422,29 @@ def test_stepk_maxk():
     assert maxk_only.stepk == recalculated.stepk
     assert maxk_only.maxk == new_int_im.maxk
 
+    # A numeric stepk limit caps the value in world units and permits a lower estimate.
+    tight_folding = int_im.gsparams.withParams(folding_threshold=1.e-4)
+    lower_stepk = int_im.withGSParams(tight_folding).stepk
+    assert lower_stepk < stepk_val
+    stepk_limit = (lower_stepk + stepk_val) / 2.
+    limited_stepk = galsim.InterpolatedImage(im, calculate_stepk=stepk_limit)
+    assert limited_stepk.stepk == stepk_limit
+    assert limited_stepk.withGSParams(tight_folding).stepk == lower_stepk
+
+    # With a non-unit pixel scale, a limit between Fourier bins is applied in world units.
+    coarse_image = galsim.Gaussian(sigma=2.).drawImage(nx=21, ny=21, scale=2., method='no_pixel')
+    maxk_limit = 0.9
+    uncapped = galsim.InterpolatedImage(coarse_image)
+    assert uncapped.maxk > maxk_limit
+    capped = galsim.InterpolatedImage(coarse_image, calculate_maxk=maxk_limit)
+    assert capped.maxk == maxk_limit
+
+    # A higher threshold can find a cutoff below the limit.
+    high_threshold = galsim.GSParams(maxk_threshold=0.5)
+    lower_maxk = uncapped.withGSParams(high_threshold).maxk
+    assert lower_maxk < maxk_limit
+    assert capped.withGSParams(high_threshold).maxk == lower_maxk
+
     # Finally if _InterpolatedImage gets an already good fft size, then it doesn't expand,
     # so check that case too.
     alt_int_im = galsim._InterpolatedImage(int_im._xim, force_stepk=mult_val*stepk_val,
