@@ -42,7 +42,7 @@ from .errors import GalSimIncompatibleValuesError, GalSimNotImplementedError, ga
 from .photon_array import WavelengthSampler, PhotonArray, PhotonOp, ScaleFlux
 from .random import BaseDeviate, UniformDeviate, BinomialDeviate, PoissonDeviate
 from .shear import Shear, _Shear
-from .interpolant import SincInterpolant
+from .interpolant import Lanczos, SincInterpolant
 from .interpolatedimage import InterpolatedImage
 from .angle import AngleUnit, arcsec, radians
 from .airy import Airy
@@ -1534,7 +1534,8 @@ class InterpolatedChromaticObject(ChromaticObject):
             the monochromatic object at the given wavelength, as a `GSObject`.
         """
         im, stepk, maxk = self._imageAtWavelength(wave)
-        return InterpolatedImage(im, gsparams=self.gsparams,
+        # Use a higher-order kernel to preserve Fourier amplitudes on the stored grid.
+        return InterpolatedImage(im, x_interpolant=Lanczos(15), gsparams=self.gsparams,
                                  _force_stepk=stepk, _force_maxk=maxk)
 
     def _shoot(self, photons, rng):
@@ -1645,7 +1646,7 @@ class InterpolatedChromaticObject(ChromaticObject):
         maxk = np.average(self.maxk_vals, weights=im_weights)
 
         # Instantiate the InterpolatedImage, using these stepk and maxk choices.
-        return InterpolatedImage(integral, gsparams=self.gsparams,
+        return InterpolatedImage(integral, x_interpolant=Lanczos(15), gsparams=self.gsparams,
                                  _force_stepk=stepk, _force_maxk=maxk)
 
     def drawImage(self, bandpass, image=None, integrator='quadratic', **kwargs):
