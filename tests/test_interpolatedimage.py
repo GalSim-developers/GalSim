@@ -149,6 +149,77 @@ def test_roundtrip(ref):
 
 
 @timer
+def test_subpixel_reconstruction():
+    """Compare subpixel reconstruction of galaxy and PSF profiles with three interpolants.
+    """
+    # This test shows why a Lanczos interpolant is generally better for InterpolatedImage
+    # than Quintic.
+
+    # The default used to be x_interpolant=Quintic, but that causes pretty significant errors
+    # when drawn at arbitrary positions. The new default Lanczos(7) is much better.
+    # Increasing the order higher works even better, but is moderately slower.
+
+    # We'll draw a variety of analytic profiles, turn them into InterpolatedImages and
+    # then compare the IIs drawn at other sub-pixel positions against the analytic profiles.
+    disk = galsim.Sersic(n=1, half_light_radius=1, flux=0.7).shear(g1=0.25, g2=0.1)
+    bulge = galsim.Sersic(n=4, half_light_radius=0.5, flux=0.3)
+    psf = galsim.Airy(lam_over_diam=0.4, obscuration=0.3)
+    profiles = [
+        ('Gaussian', galsim.Gaussian(fwhm=1), False),
+        ('Kolmogorov', galsim.Kolmogorov(fwhm=1), False),
+        ('Moffat (beta=3.5)', galsim.Moffat(beta=3.5, fwhm=1), False),
+        ('Airy', galsim.Airy(lam_over_diam=1), False),
+        ('Airy (obscuration=0.3)', psf, False),
+        ('Exponential', galsim.Exponential(half_light_radius=1), True),
+        ('Sersic(n=3)', galsim.Sersic(half_light_radius=1, n=3), True),
+        ('Bulge (n=4) + disk (n=1, sheared)', bulge + disk, True),
+    ]
+
+    # Report the largest pixel error as a percentage of the unshifted peak.
+    print('| Profile | Quintic | Lanczos(7) | Lanczos(15) |')
+    print('|---|---:|---:|---:|')
+    for name, profile, cusp in profiles:
+        # Sample the pixel-integrated profile at its nominal Nyquist scale.
+        scale = profile.nyquist_scale
+        # The image used to make the InterpolatedImages is much larger than the
+        # stamp we'll draw to make sure edge effects are not relevant.
+        image = profile.drawImage(nx=65, ny=65, scale=scale, method='auto', dtype=float)
+        draw_args = dict(nx=31, ny=31, scale=scale, dtype=float)
+
+        # We draw this at a few different sub-pixel offsets.
+        # The reported max pixel error will be the largest from any of these offsets.
+        references = []
+        for offset in [(0.5, 0), (0.31, -0.27), (-0.5, 0.5)]:
+            expected = profile.drawImage(offset=offset, method='auto', **draw_args)
+            references.append((offset, expected))
+
+        # Compare Quintic, Lanczos(7) and Lanczos(15).
+        errors = []
+        for kernel in [galsim.Quintic(), galsim.Lanczos(7), galsim.Lanczos(15)]:
+            interp = galsim.InterpolatedImage(image, x_interpolant=kernel)
+            max_error = 0.
+            for offset, expected in references:
+                # The sampled image already includes the pixel response.
+                actual = interp.drawImage(offset=offset, method='no_pixel', **draw_args)
+                max_error = max(max_error, np.max(np.abs(actual.array - expected.array)))
+            errors.append(max_error / image.array.max())
+        print(f'| {name} | {errors[0]:.3%} | {errors[1]:.3%} | {errors[2]:.3%} |')
+
+        # Allow 1% of peak for the cuspy galaxy profiles and 0.3% for the PSFs.
+        lan7_tol = 0.01 if cusp else 0.003
+        assert errors[1] < lan7_tol, name
+
+        # Quintic does not pass this tolerance for any profile.  It's always at least 3x worse.
+        assert errors[0] > 3 * errors[1], name
+
+        # Lanczos(15) passes at 2x smaller tolerance for the cuspy profiles
+        # and 6x smaller for the smooth ones.
+        lan15_tol = 0.005 if cusp else 0.0005
+        assert errors[2] < lan15_tol, name
+
+
+
+@timer
 def test_interpolant():
     from scipy.special import sici
     # Test aspects of using the interpolants directly.
