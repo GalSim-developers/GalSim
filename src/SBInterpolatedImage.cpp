@@ -549,10 +549,13 @@ namespace galsim {
         // a given q is independent of y, so we save that as well.
 
         double x = x0;
-        double xwt[_xInterp.ixrange() * mm];
+        // At most the nonzero input width contributes weights to each output column.
+        const int input_width = _nonzero_bounds.getXMax() - _nonzero_bounds.getXMin() + 1;
+        const int max_weights = std::min(_xInterp.ixrange(), input_width);
+        std::vector<double> xwt;
+        xwt.reserve(std::size_t(mm) * max_weights);
         double p1ar[mm];
         double p2ar[mm];
-        int k=0;
         for (int i=i1; i<i2; ++i,x+=dx) {
             int p1,p2;
             // If x is (basically) an integer, only 1 p value.
@@ -569,12 +572,9 @@ namespace galsim {
             p1ar[i-i1] = p1;
             p2ar[i-i1] = p2;
             xdbg<<"i = "<<i<<"  x = "<<x<<": p1,p2 = "<<p1<<','<<p2<<std::endl;
-            assert(p2-p1+1 <= _xInterp.ixrange());
+            assert(p2-p1+1 <= max_weights);
 
-            for (int p=p1; p<=p2; ++p) {
-                xassert(k < _xInterp.ixrange()*mm);
-                xwt[k++] = _xInterp.xval(p-x);
-            }
+            for (int p=p1; p<=p2; ++p) xwt.push_back(_xInterp.xval(p-x));
         }
 
         // The inner calculation for rowq is the same for multiple y values since it is
@@ -619,7 +619,7 @@ namespace galsim {
                 if (rowq.size() == 0) {
                     rowq.resize(mm);
                     double x = x0;
-                    int k=0;
+                    std::size_t k=0;
                     std::vector<double>::iterator row_it=rowq.begin();
                     for (int i=i1; i<i2; ++i,x+=dx,++row_it) {
                         *row_it = 0.;
@@ -825,10 +825,10 @@ namespace galsim {
         // is that we need to wrap around the p,q values and handle the conjugation possibility
         // correctly.  (cf. comments in kValue method.)
         kx = kx0;
-        double xwt[_kInterp.ixrange() * mm];
+        std::vector<double> xwt;
+        xwt.reserve(std::size_t(mm) * _kInterp.ixrange());
         double p1ar[mm];
         double p2ar[mm];
-        int k=0;
         for (int i=i1; i<i2; ++i,kx+=dkx) {
             int p1, p2;  // Range over which we need to sum.
             if (std::abs(kx-std::floor(kx+0.01)) < SMALL*(std::abs(kx)+1)) {
@@ -843,10 +843,7 @@ namespace galsim {
             xdbg<<"i = "<<i<<"  kx = "<<kx<<": p1,p2 = "<<p1<<','<<p2<<std::endl;
             assert(p2-p1+1 <= _kInterp.ixrange());
 
-            for (int p=p1; p<=p2; ++p) {
-                xassert(k < _kInterp.ixrange()*mm);
-                xwt[k++] = _kInterp.xval(p-kx);
-            }
+            for (int p=p1; p<=p2; ++p) xwt.push_back(_kInterp.xval(p-kx));
         }
 
         // Again, can cache the rowq vectors.
@@ -892,13 +889,13 @@ namespace galsim {
                 if (rowq.size() == 0) {
                     rowq.resize(mm);
                     kx = kx0;
-                    int k=0;
+                    std::size_t k=0;
                     std::vector<std::complex<double> >::iterator row_it=rowq.begin();
                     for (int i=i1; i<i2; ++i,kx+=dkx) {
                         int p1 = p1ar[i-i1];
                         int p2 = p2ar[i-i1];
                         int pwrap1 = WrapKIndex(p1, No2, N);
-                        *row_it++ = KValueInnerLoop(p2-p1+1,pwrap1,qwrap,No2,N,&xwt[k],*_kimage);
+                        *row_it++ = KValueInnerLoop(p2-p1+1,pwrap1,qwrap,No2,N,xwt.data()+k,*_kimage);
                         k += p2-p1+1;
                     }
                 }

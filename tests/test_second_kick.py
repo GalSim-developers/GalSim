@@ -215,7 +215,8 @@ def test_sk_phase_psf(run_slow):
                                 speed=speed, direction=direction,
                                 screen_size=102.4, screen_scale=0.05,
                                 suppress_warning=True)
-        atm.instantiate(kmin=kcrit)
+        # SecondKick expresses kcrit in units of 1/r0. The screen takes kmin in cycles per meter.
+        atm.instantiate(kmin=kcrit/r0)
         print('instantiated atm')
         psf = galsim.PhaseScreenPSF(atm, lam=lam, exptime=10, aper=aper, time_step=0.1)
         print('made psf')

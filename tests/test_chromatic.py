@@ -2443,7 +2443,7 @@ def test_phot(run_slow):
                                        geometric_shooting=True)
     psf8b = galsim.ChromaticOpticalPSF(lam=bandpass.effective_wavelength, diam=diam,
                                        aberrations=ab2, obscuration=obscuration,
-                                       nstruts=6, geometric_shooting=True)
+                                       geometric_shooting=True)
     psf8 = 0.7 * psf8a + 0.3 * psf8b
 
     for psf in [psf1, psf2, psf3, psf4, psf5, psf6, psf7, psf8]:
@@ -2537,7 +2537,10 @@ def test_phot(run_slow):
 
         assert hasattr(im5, 'photons')
         assert len(im5.photons) == flux
-        assert np.allclose(np.sum(im5.photons.flux), calc_flux, rtol=1.e-3)
+        # psf6 and psf7 shoot signed photons, so the Poisson error in the final flux is higher
+        # than for the other profiles. sigma is about 0.27% for 1e6 photons. Check this at 2 sigma.
+        flux_rtol = 2 * 0.0027 if psf in [psf6, psf7] else 1.e-3
+        assert np.allclose(np.sum(im5.photons.flux), calc_flux, rtol=flux_rtol)
 
         # Check that n_photons=1 doesn't do something bad, like produce NaNs.
         (obj/flux).drawImage(bandpass, image=im5, method='phot', rng=rng, n_photons=1,
@@ -3584,7 +3587,8 @@ def test_save_photons():
         (atm * star_sed).interpolate(np.linspace(500,900,5)),
     ]
 
-    flux = 1000
+    # Use enough photons in both drawing paths to resolve the net flux of signed profiles.
+    flux = 20_000
     for obj in objs:
         print('obj = ',obj)
         obj = obj.withFlux(flux, bandpass)

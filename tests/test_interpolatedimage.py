@@ -149,6 +149,77 @@ def test_roundtrip(ref):
 
 
 @timer
+def test_subpixel_reconstruction():
+    """Compare subpixel reconstruction of galaxy and PSF profiles with three interpolants.
+    """
+    # This test shows why a Lanczos interpolant is generally better for InterpolatedImage
+    # than Quintic.
+
+    # The default used to be x_interpolant=Quintic, but that causes pretty significant errors
+    # when drawn at arbitrary positions. The new default Lanczos(7) is much better.
+    # Increasing the order higher works even better, but is moderately slower.
+
+    # We'll draw a variety of analytic profiles, turn them into InterpolatedImages and
+    # then compare the IIs drawn at other sub-pixel positions against the analytic profiles.
+    disk = galsim.Sersic(n=1, half_light_radius=1, flux=0.7).shear(g1=0.25, g2=0.1)
+    bulge = galsim.Sersic(n=4, half_light_radius=0.5, flux=0.3)
+    psf = galsim.Airy(lam_over_diam=0.4, obscuration=0.3)
+    profiles = [
+        ('Gaussian', galsim.Gaussian(fwhm=1), False),
+        ('Kolmogorov', galsim.Kolmogorov(fwhm=1), False),
+        ('Moffat (beta=3.5)', galsim.Moffat(beta=3.5, fwhm=1), False),
+        ('Airy', galsim.Airy(lam_over_diam=1), False),
+        ('Airy (obscuration=0.3)', psf, False),
+        ('Exponential', galsim.Exponential(half_light_radius=1), True),
+        ('Sersic(n=3)', galsim.Sersic(half_light_radius=1, n=3), True),
+        ('Bulge (n=4) + disk (n=1, sheared)', bulge + disk, True),
+    ]
+
+    # Report the largest pixel error as a percentage of the unshifted peak.
+    print('| Profile | Quintic | Lanczos(7) | Lanczos(15) |')
+    print('|---|---:|---:|---:|')
+    for name, profile, cusp in profiles:
+        # Sample the pixel-integrated profile at its nominal Nyquist scale.
+        scale = profile.nyquist_scale
+        # The image used to make the InterpolatedImages is much larger than the
+        # stamp we'll draw to make sure edge effects are not relevant.
+        image = profile.drawImage(nx=65, ny=65, scale=scale, method='auto', dtype=float)
+        draw_args = dict(nx=31, ny=31, scale=scale, dtype=float)
+
+        # We draw this at a few different sub-pixel offsets.
+        # The reported max pixel error will be the largest from any of these offsets.
+        references = []
+        for offset in [(0.5, 0), (0.31, -0.27), (-0.5, 0.5)]:
+            expected = profile.drawImage(offset=offset, method='auto', **draw_args)
+            references.append((offset, expected))
+
+        # Compare Quintic, Lanczos(7) and Lanczos(15).
+        errors = []
+        for kernel in [galsim.Quintic(), galsim.Lanczos(7), galsim.Lanczos(15)]:
+            interp = galsim.InterpolatedImage(image, x_interpolant=kernel)
+            max_error = 0.
+            for offset, expected in references:
+                # The sampled image already includes the pixel response.
+                actual = interp.drawImage(offset=offset, method='no_pixel', **draw_args)
+                max_error = max(max_error, np.max(np.abs(actual.array - expected.array)))
+            errors.append(max_error / image.array.max())
+        print(f'| {name} | {errors[0]:.3%} | {errors[1]:.3%} | {errors[2]:.3%} |')
+
+        # Allow 1% of peak for the cuspy galaxy profiles and 0.3% for the PSFs.
+        lan7_tol = 0.01 if cusp else 0.003
+        assert errors[1] < lan7_tol, name
+
+        # Quintic does not pass this tolerance for any profile.  It's always at least 3x worse.
+        assert errors[0] > 3 * errors[1], name
+
+        # Lanczos(15) passes at 2x smaller tolerance for the cuspy profiles
+        # and 6x smaller for the smooth ones.
+        lan15_tol = 0.005 if cusp else 0.0005
+        assert errors[2] < lan15_tol, name
+
+
+
+@timer
 def test_interpolant():
     from scipy.special import sici
     # Test aspects of using the interpolants directly.
@@ -757,7 +828,10 @@ def test_operations():
     # Make some nontrivial image
     im = galsim.fits.read('./real_comparison_images/test_images.fits') # read in first real galaxy
                                                                        # in test catalog
-    int_im = galsim.InterpolatedImage(im)
+    # RealGalaxy uses SincInterpolant, which is valid, since it will draw using fft.
+    # That's not possible for real-space draws, so use a very high order Lanczos instead.
+    # This test shows that with high enough order interpolant, the operations are accurate.
+    int_im = galsim.InterpolatedImage(im, x_interpolant='lanczos25')
     orig_mom = im.FindAdaptiveMom()
 
     # Magnify by some amount and make sure change is as expected
@@ -1275,6 +1349,19 @@ def test_conserve_dc():
     precisely in general.  What we are really testing is that a flat background input
     image has a relatively flat output image.
     """
+    # First check the raw kernl xval and kval for a variety of Lanczos order.
+    phases = np.linspace(0.0, 1.0, 101)
+    for n in [1, 2, 3, 4, 5, 6, 7, 8, 15]:
+        kernel = galsim.Lanczos(n)
+        # The shifted kernels should sum to one at any subpixel phase.
+        flat = np.zeros_like(phases)
+        for shift in range(-n, n):
+            flat += kernel.xval(phases + shift)
+        np.testing.assert_allclose(flat, 1.0, rtol=0.0, atol=1.e-10)
+        # And the Fourier DC value gives the flux, which is 1 here.
+        np.testing.assert_allclose(kernel.kval(0.0), 1.0, rtol=0.0, atol=1.e-10)
+
+    # Draw a constant field in real space and with an FFT to test both image paths.
     im1_size = 40
     scale1 = 0.23
     init_val = 1.
@@ -1363,11 +1450,12 @@ def test_stepk_maxk():
     print('stepk = ',raw_int_im.stepk)
     print('maxk = ',raw_int_im.maxk)
     print('2pi/image_size = ',2.*np.pi/(n*scale))
-    print('krange/pixel_scale = ',galsim.Quintic().krange/scale)
+    expected_maxk = galsim.Lanczos(7).krange / scale
+    print('krange/pixel_scale = ',expected_maxk)
     np.testing.assert_allclose(raw_int_im.stepk, 2*np.pi/(n*scale), rtol=0.01,
                                err_msg="Raw stepk value not as expected")
-    np.testing.assert_allclose(raw_int_im.maxk, galsim.Quintic().krange/scale, rtol=0.01,
-                               err_msg="Raw stepk value not as expected")
+    np.testing.assert_allclose(raw_int_im.maxk, expected_maxk, rtol=0.01,
+                               err_msg="Raw maxk value not as expected")
 
     # Now check that we can force the value to be something else
     mult_val = 0.9
@@ -1388,6 +1476,48 @@ def test_stepk_maxk():
     np.testing.assert_almost_equal(
         alt_int_im.maxk, mult_val*maxk_val, decimal=7,
         err_msg='_InterpolatedImage did not adopt forced value for maxk')
+
+    # Using new gsparams doesn't change stepk or maxk when they have been forced.
+    gsparams = int_im.gsparams.withParams(folding_threshold=0.03, maxk_threshold=0.03)
+    for forced in [new_int_im, alt_int_im]:
+        updated = forced.withGSParams(gsparams)
+        assert updated.gsparams == gsparams
+        assert updated.stepk == forced.stepk
+        assert updated.maxk == forced.maxk
+
+    # Forcing one value still lets the other respond to its corresponding gsparams threshold.
+    recalculated = int_im.withGSParams(gsparams)
+    assert recalculated.stepk != int_im.stepk
+    assert recalculated.maxk != int_im.maxk
+    stepk_only = galsim.InterpolatedImage(im, _force_stepk=new_int_im.stepk).withGSParams(gsparams)
+    maxk_only = galsim.InterpolatedImage(im, _force_maxk=new_int_im.maxk).withGSParams(gsparams)
+    assert stepk_only.stepk == new_int_im.stepk
+    assert stepk_only.maxk == recalculated.maxk
+    assert maxk_only.stepk == recalculated.stepk
+    assert maxk_only.maxk == new_int_im.maxk
+
+    # A numeric stepk limit caps the value in world units and permits a lower estimate.
+    tight_folding = int_im.gsparams.withParams(folding_threshold=1.e-4)
+    lower_stepk = int_im.withGSParams(tight_folding).stepk
+    assert lower_stepk < stepk_val
+    stepk_limit = (lower_stepk + stepk_val) / 2.
+    limited_stepk = galsim.InterpolatedImage(im, calculate_stepk=stepk_limit)
+    assert limited_stepk.stepk == stepk_limit
+    assert limited_stepk.withGSParams(tight_folding).stepk == lower_stepk
+
+    # With a non-unit pixel scale, a limit between Fourier bins is applied in world units.
+    coarse_image = galsim.Gaussian(sigma=2.).drawImage(nx=21, ny=21, scale=2., method='no_pixel')
+    maxk_limit = 0.9
+    uncapped = galsim.InterpolatedImage(coarse_image)
+    assert uncapped.maxk > maxk_limit
+    capped = galsim.InterpolatedImage(coarse_image, calculate_maxk=maxk_limit)
+    assert capped.maxk == maxk_limit
+
+    # A higher threshold can find a cutoff below the limit.
+    high_threshold = galsim.GSParams(maxk_threshold=0.5)
+    lower_maxk = uncapped.withGSParams(high_threshold).maxk
+    assert lower_maxk < maxk_limit
+    assert capped.withGSParams(high_threshold).maxk == lower_maxk
 
     # Finally if _InterpolatedImage gets an already good fft size, then it doesn't expand,
     # so check that case too.
