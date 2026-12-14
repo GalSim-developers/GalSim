@@ -2537,7 +2537,10 @@ def test_phot(run_slow):
 
         assert hasattr(im5, 'photons')
         assert len(im5.photons) == flux
-        assert np.allclose(np.sum(im5.photons.flux), calc_flux, rtol=1.e-3)
+        # psf6 and psf7 shoot signed photons, so the Poisson error in the final flux is higher
+        # than for the other profiles. sigma is about 0.27% for 1e6 photons. Check this at 2 sigma.
+        flux_rtol = 2 * 0.0027 if psf in [psf6, psf7] else 1.e-3
+        assert np.allclose(np.sum(im5.photons.flux), calc_flux, rtol=flux_rtol)
 
         # Check that n_photons=1 doesn't do something bad, like produce NaNs.
         (obj/flux).drawImage(bandpass, image=im5, method='phot', rng=rng, n_photons=1,
