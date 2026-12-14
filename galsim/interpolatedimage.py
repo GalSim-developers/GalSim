@@ -390,6 +390,8 @@ class InterpolatedImage(GSObject):
         self._flux = self._getFlux(flux, normalization)
         self._calculate_stepk = calculate_stepk
         self._calculate_maxk = calculate_maxk
+        self._force_stepk = _force_stepk
+        self._force_maxk = _force_maxk
         self._stepk = self._getStepK(calculate_stepk, _force_stepk)
         self._maxk = self._getMaxK(calculate_maxk, _force_maxk)
 
@@ -400,12 +402,10 @@ class InterpolatedImage(GSObject):
         ret._gsparams = GSParams.check(gsparams, self.gsparams, **kwargs)
         ret._x_interpolant = self._x_interpolant.withGSParams(ret._gsparams, **kwargs)
         ret._k_interpolant = self._k_interpolant.withGSParams(ret._gsparams, **kwargs)
-        if (ret._gsparams.folding_threshold != self._gsparams.folding_threshold
-            and self.flux != 0.):
-            ret._stepk = ret._getStepK(self._calculate_stepk, 0.)
-        if (ret._gsparams.maxk_threshold != self._gsparams.maxk_threshold
-            and self.flux != 0.):
-            ret._maxk = ret._getMaxK(self._calculate_maxk, 0.)
+        if ret._gsparams.folding_threshold != self._gsparams.folding_threshold:
+            ret._stepk = ret._getStepK(self._calculate_stepk, self._force_stepk)
+        if ret._gsparams.maxk_threshold != self._gsparams.maxk_threshold:
+            ret._maxk = ret._getMaxK(self._calculate_maxk, self._force_maxk)
         return ret
 
     @lazy_property
@@ -814,6 +814,9 @@ def _InterpolatedImage(image, x_interpolant=Lanczos(7), k_interpolant=Quintic(),
         ret._image = ret._xim[ret._image.bounds]
     ret._pad_image = ret._image
 
+    ret._calculate_stepk = ret._calculate_maxk = False
+    ret._force_stepk = force_stepk
+    ret._force_maxk = force_maxk
     if force_stepk == 0.:
         ret._stepk = ret._getSimpleStepK(np.max(ret._image.array.shape) / 2. - 0.5)
     else:

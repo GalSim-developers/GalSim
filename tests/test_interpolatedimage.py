@@ -1403,6 +1403,25 @@ def test_stepk_maxk():
         alt_int_im.maxk, mult_val*maxk_val, decimal=7,
         err_msg='_InterpolatedImage did not adopt forced value for maxk')
 
+    # Using new gsparams doesn't change stepk or maxk when they have been forced.
+    gsparams = int_im.gsparams.withParams(folding_threshold=0.03, maxk_threshold=0.03)
+    for forced in [new_int_im, alt_int_im]:
+        updated = forced.withGSParams(gsparams)
+        assert updated.gsparams == gsparams
+        assert updated.stepk == forced.stepk
+        assert updated.maxk == forced.maxk
+
+    # Forcing one value still lets the other respond to its corresponding gsparams threshold.
+    recalculated = int_im.withGSParams(gsparams)
+    assert recalculated.stepk != int_im.stepk
+    assert recalculated.maxk != int_im.maxk
+    stepk_only = galsim.InterpolatedImage(im, _force_stepk=new_int_im.stepk).withGSParams(gsparams)
+    maxk_only = galsim.InterpolatedImage(im, _force_maxk=new_int_im.maxk).withGSParams(gsparams)
+    assert stepk_only.stepk == new_int_im.stepk
+    assert stepk_only.maxk == recalculated.maxk
+    assert maxk_only.stepk == recalculated.stepk
+    assert maxk_only.maxk == new_int_im.maxk
+
     # Finally if _InterpolatedImage gets an already good fft size, then it doesn't expand,
     # so check that case too.
     alt_int_im = galsim._InterpolatedImage(int_im._xim, force_stepk=mult_val*stepk_val,
