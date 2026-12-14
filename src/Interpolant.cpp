@@ -560,13 +560,51 @@ namespace galsim {
     // Lanczos
     //
 
+    double dcCorrection(const std::vector<double>& K, double t)
+    {
+        // Gary's write up about this is in http://arxiv.org/abs/1401.2636.
+        //
+        // Gary just used the first term in the expansion. Until GalSim version 2.9, we had
+        // used 5 terms. Now we evaluate S=1+E directly by summing the 2n contributing kernel
+        // values at selected subpixel phases. (See below.)
+        //
+        // Start with equation 21 in the above paper.
+        // An image with uniform f(x) = 1 when interpolated with Lanczos will have an error of:
+        // E(t) = 2 * Sum_j K(j) (cos(2 pi j t) - 1)
+        //      = -2 K(1) (1-cos(2pi t)) - 2 K(2) (1-cos(4pi t)) - 2 K(3) (1-cos(6pi t)) ...
+        //
+        // E here is the error from Lanczos interpolating a DC input.
+        // t is the sub-pixel phase (x - int(x)).
+        // K(j) is the Fourier transform of the kernel at integer frequency j.
+        // To preserve a uniform flux, we want to divide by (1 + E) to correct for the error.
+        //
+        // Unfortunately, it turns out that while K(1) << 1, the series from there on starts
+        // to converge more slowly, so the gains from each subsequent term become less.
+        // For n=3, the values of K(1)..K(4) are: 1.416e-3, 4.390e-5, 7.716e-6, 2.343e-6.
+        // Thus, it would be hard to use this method to get to significantly better accuracy
+        // than about 1.e-6.
+        //
+        // Instead we now use a different approach to evaluate S = 1+E by summing the 2n kernel
+        // values at a given phase. Then we fit a polynomial to 1/S, as a function of
+        // q = 4 t (1-t). The sum of the shifted kernels is symmetric about t = 1/2.
+        // Using q gives the same correction on either side of 1/2.
+        //
+        // The helper function buildDCPolynomial computes these values and fits the polynomial.
+        // The polynomial coefficients are stored in K.
+
+        double q = 4.*t*(1.-t);
+        double correction = 0.;
+        for (std::vector<double>::const_reverse_iterator it = K.rbegin(); it != K.rend(); ++it)
+            correction = correction * q + *it;
+        return correction;
+    }
+
     double Lanczos::xCalc(double x) const
     {
         xassert(x >= 0);
         xassert(x <= _nd);
 
         double res; // res will be the result to return.
-        double s;   // s will be sin(pi x) which we save for the flux conservation correction.
         if (x > 1.e-4) {
             // For low values of n, we can save some time by calculating sin(pi x)
             // from the value of sin(pi x / n) using trig identities.
@@ -579,7 +617,7 @@ namespace galsim {
             switch (_n) {
               case 1 : {
                   // Then xval = 1/pi^2 sin(pi x)^2 / x^2
-                  s = sin(M_PI*x);
+                  double s = sin(M_PI*x);
                   double temp = s/(M_PI * x);
                   res = temp*temp;
                   break;
@@ -591,7 +629,7 @@ namespace galsim {
                   // xval = 4/pi^2 sn^2 cn / x^2
                   double sn, cn;
                   math::sincos(x * M_PI/2., sn, cn);
-                  s = 2.*sn*cn;
+                  double s = 2.*sn*cn;
                   res = (2./(M_PI*M_PI)) * s*sn/(x*x);
                   break;
               }
@@ -601,21 +639,21 @@ namespace galsim {
                   // Then sin(pi x) = sn*(3-4sn^2)
                   // xval = 3/pi^2 sn^2*(3-4sn) / x^2
                   double sn = sin((M_PI/3.)*x);
-                  s = sn*(3.-4.*sn*sn);
+                  double s = sn*(3.-4.*sn*sn);
                   res = (3./(M_PI*M_PI)) * s*sn/(x*x);
                   break;
               }
               case 4 : {
                   double sn, cn;
                   math::sincos(x * M_PI/4, sn, cn);
-                  s = sn*cn*(4.-8.*sn*sn);
+                  double s = sn*cn*(4.-8.*sn*sn);
                   res = (4./(M_PI*M_PI)) * s*sn/(x*x);
                   break;
               }
               case 5 : {
                   double sn = sin((M_PI/5.)*x);
                   double snsq = sn*sn;
-                  s = sn*(5.-snsq*(20.-16.*snsq));
+                  double s = sn*(5.-snsq*(20.-16.*snsq));
                   res = (5./(M_PI*M_PI)) * s*sn/(x*x);
                   break;
               }
@@ -623,21 +661,21 @@ namespace galsim {
                   double sn, cn;
                   math::sincos(x * M_PI/6., sn, cn);
                   double snsq = sn*sn;
-                  s = sn*cn*(6.-32.*snsq*(1.-snsq));
+                  double s = sn*cn*(6.-32.*snsq*(1.-snsq));
                   res = (6./(M_PI*M_PI)) * s*sn/(x*x);
                   break;
               }
               case 7 : {
                   double sn = sin((M_PI/7.)*x);
                   double snsq = sn*sn;
-                  s = sn*(7.-snsq*(56.-snsq*(112.-64.*snsq)));
+                  double s = sn*(7.-snsq*(56.-snsq*(112.-64.*snsq)));
                   res = (7./(M_PI*M_PI)) * s*sn/(x*x);
               }
               default : {
                   // Above n=7, there isn't much advantage anymore to specialization.
                   // The second sin call isn't much slower than the multiplications
                   // required to get sin(pi x) from sin(pi x/n)
-                  s = sin(M_PI*x);
+                  double s = sin(M_PI*x);
                   double sn = sin(M_PI*x/_nd);
                   res = (_nd/(M_PI*M_PI)) * s*sn/(x*x);
                   break;
@@ -649,71 +687,87 @@ namespace galsim {
             //     = 1 - 1/6 pix^2 ( 1 + 1/n^2 )
             double pix = M_PI*x;
             double temp = (1./6.) * pix*pix;
-            s = pix * (1. - temp);
             res = 1. - temp * (1. + 1./(_nd*_nd));
             // For x < 1.e-4, the errors in this approximation are less than 1.e-16.
         }
 
-        // Gary's write up about this is in http://arxiv.org/abs/1401.2636.
-        // We start with Gary's eqn 22, and extend the subsequent derivation to 3rd order.
-        // (More in uCalc below than here...)
-        //
-        // An image with uniform f(x) = 1 when interpolated with Lanczos will have an error of:
-        // E(x) = 2 * Sum_j K(j) (cos(2 pi j x) - 1)
-        //      = -2 K(1) (1-cos(2pix)) - 2 K(2) (1-cos(4pix)) - 2 K(3) (1-cos(6pix)) ...
-        //
-        // To preserve a uniform flux, we want to divide by (1 + the above value) to correct
-        // for the error.
-        //
-        // Unfortunately, it turns out that while K(1) << 1, the series from there on starts
-        // to converge more slowly, so the gains from each subsequent term become less.
-        // For n=3, the values of K(1)..K(4) are: 1.416e-3, 4.390e-5, 7.716e-6, 2.343e-6.
-        // Thus, it would be hard to use this method to get to significantly better accuracy
-        // than about 1.e-6.
-        //
-        // To give feel for how this correction goes, a 2-d unit flux field interpolated
-        // with Lanczos, n=3, has the following maximum errors:
-        //
-        // With no correction: 1.13e-2
-        // With _K1:           3.98e-4
-        // With _K2:           8.36e-5
-        // With _K3:           3.02e-5
-        // With _K4:           1.39e-5
-        // With _K5:           7.27e-6
-        //
-        // I stopped here, since we have other approximations that are only accurate to 1.e-5.
-        // But certainly, it will be hard to get much more accurate that this, at least with
-        // this framework for the correction.
-
-        // res /= 1. - 2.*_K1*(1.-cos(2.*M_PI*x)) - 2*_K2*(1.-cos(4.*M_PI*x)) - ...;
-        if (_conserve_dc) {
-            dbg<<"xCalc for x = "<<x<<std::endl;
-            dbg<<"res = "<<res<<" / ";
-            double ssq = s*s;
-            double factor = (1.
-                             - 4.*_K[1]*ssq
-                             - 16.*_K[2]*ssq*(1.-ssq)
-                             - 4.*_K[3]*ssq*(9.-ssq*(24.-16.*ssq))
-                             - 64.*_K[4]*ssq*(1.-ssq*(5.-ssq*(8.-4.*ssq)))
-                             - 4.*_K[5]*ssq*(25.-ssq*(200.-ssq*(560.-ssq*(640.-256.*ssq)))));
-            res /= factor;
-#ifdef DEBUGLOGGING
-            dbg<<factor<<" = "<<res<<std::endl;
-            dbg<<"factor = 1 - "<<2.*_K[1]*(1.-std::cos(2.*M_PI*x))
-                <<" - "<<2.*_K[2]*(1.-std::cos(4.*M_PI*x))
-                <<" - "<<2.*_K[3]*(1.-std::cos(6.*M_PI*x))
-                <<" - "<<2.*_K[4]*(1.-std::cos(8.*M_PI*x))
-                <<" - "<<2.*_K[5]*(1.-std::cos(10.*M_PI*x))<<" = "
-                << (1.
-                    - 2.*_K[1]*(1.-std::cos(2.*M_PI*x))
-                    - 2.*_K[2]*(1.-std::cos(4.*M_PI*x))
-                    - 2.*_K[3]*(1.-std::cos(6.*M_PI*x))
-                    - 2.*_K[4]*(1.-std::cos(8.*M_PI*x))
-                    - 2.*_K[5]*(1.-std::cos(10.*M_PI*x)))
-                <<" = "<<factor<<std::endl;
-#endif
-        }
+        if (_conserve_dc) res *= dcCorrection(_K, x - std::floor(x));
         return res;
+    }
+
+    void Lanczos::buildDCPolynomial()
+    {
+        // As mentioned above, this helper function fits 1/S(t) as a function of
+        // q = 4t(1-t) where t is the sub-pixel phase.
+        //
+        // S(t) = Sum_i sinc(i+t) sinc((i+t)/n)
+        //
+        // We evaluate this at a number of Chebyshev-Lobatto nodes in q.
+        //
+        // q_j = 1/2 (1 - cos(pi (j-1) / (d-1)))  for j = 1..d
+        //
+        // We also include a duplicated node at q=0, which effectively constrains the derivative
+        // there to be zero. So q_0 = q_1 = 0.
+        //
+        // The degree is chosen empirically to keep the sampled flat-field error below 1.e-11.
+        // I.e. max_t |S(t) K(q(t)) - 1| < 1.e-11 over a dense array of samples,
+        // where K(q) is our fitted approximation to 1/S(t(q)).
+
+        const int d = _n == 1 ? 15 : _n <= 5 ? 8 : 6;
+        std::vector<double> q(d+1);
+        std::vector<double> P(d+1);  // Initially P[j] = 1/S(t(q_j)) for each q_j.
+        P[0] = P[1] = 1.;
+        for (int j = 2; j <= d; ++j) {
+            q[j] = 0.5 * (1. - std::cos(M_PI * (j-1)/(d-1)));
+            // q = 4t(1-t) -> t = 1/2 (1-sqrt(1-q))
+            double t = 0.5 * (1.-std::sqrt(1.-q[j]));
+            double S = 0.;
+            for (int i = -_n; i < _n; ++i) {
+                double x = t + i;
+                S += math::sinc(x) * math::sinc(x/_nd);
+            }
+            P[j] = 1./S;
+        }
+
+        // Use Hermite interpolation, aka Newton interpolation with repeated nodes.
+        // https://en.wikipedia.org/wiki/Hermite_interpolation#Newton's_divided_difference_method
+        //
+        // Convert the sampled values P[j] to coefficients in the Newton basis B_j(q).
+        //
+        // B_j(q) = \Prod_i=0..j-1 (q-q_i)
+        //
+        // This loop builds the Newton divided differences in place, working backward so P[j-1]
+        // still holds its value from the previous level. The repeated node q[0] = q[1] = 0
+        // gives the first divided difference so K'(0) = 0.
+
+        for (int level = 1; level <= d; ++level)
+            for (int j = d; j >= level; --j)
+                P[j] = j == 1 ? 0. : (P[j]-P[j-1])/(q[j]-q[j-level]);
+
+        // The fitted polynomial currently looks like
+        //
+        // K(q) = P[0] + P[1](q-q_0) + P[2](q-q_0)(q-q_1) + P[3](q-q_0)(q-q_1)(q-q_2) + ...
+        //
+        // Convert this to powers of q so xCalc can evaluate the polynomial with Horner's method.
+        // The final polynomial is Sum_i=0..d _K[i] q^i
+        //
+        // This uses an iterative definition of the Newton basis version:
+        //
+        // R_d(q) = P[d]
+        // R_j(q) = P[j] + (q-q_j) R_j+1(q)
+        // -> R_0(q) is the full polynomial.
+        //
+        // We apply that same iteration in the normal q^i basis and keep the coefficients in _K.
+        //
+        // K(q) = _K[0] + _K[1] q + _K[2] q^2 ...
+
+        _K.resize(d+1);
+        _K[0] = P[d];
+        for (int j = d-1; j >= 0; --j) {
+            for (int k = d-j; k > 0; --k)
+                _K[k] = _K[k-1] - q[j]*_K[k];
+            _K[0] = P[j] - q[j]*_K[0];
+        }
     }
 
     double Lanczos::uCalcRaw(double u) const
@@ -729,57 +783,64 @@ namespace galsim {
         return retval/(2.*M_PI);
     }
 
-    double Lanczos::uCalc(double u) const
+    struct DCCosineIntegrand
     {
-        double retval = uCalcRaw(u);
-        // The correction (described in xCalc) to preserve a uniform flux profile can be
-        // approximate by its series approximation, where I throw out terms that are 3rd
-        // order or higher in the coefficients (K1^3 ~ 3.e-9, so negligible), and the only
-        // 2nd order terms I keep have K1 as one of the terms (K2^2 ~ 2.e-9).
+        DCCosineIntegrand(const std::vector<double>& _K, int j) : K(_K), omega(2.*M_PI*j) {}
+        double operator()(double t) const
+        { return (dcCorrection(K,t)-1.) * std::cos(omega*t); }
+
+        const std::vector<double>& K;
+        double omega;
+    };
+
+    std::vector<double> dcFourierCoefficients(const std::vector<double>& K, double tol)
+    {
+        std::vector<double> C;
+        // Calculate the Fourier cosine series expansion of K(q(t))
+        // K(q(t)) ~= C[0] + 2 Sum_j C[j] cos(2 pi j t)
         //
-        // (1+E(x))^-1 ~= 1 + 2K(1) (1-cos(2pix)) + 4K(1)^2 (1-cos(2pix))^2
-        //                  + 2K(2) (1-cos(4pix)) + 4K(1)K(2) (1-cos(2pix)) (1-cos(4pix))
-        //                  + 2K(3) (1-cos(6pix)) + 4K(1)K(3) (1-cos(2pix)) (1-cos(6pix))
-        //                  + 2K(4) (1-cos(8pix)) + 2K(5) (1-cos(10pix))
+        // We do this by integrating over one period of (K(q(t)) - 1) * cos(2Pi j t).
+        // The -1 is because the correction is a small deviation from 1. So at the end, we
+        // add 1 back to the j=0 term.
+        //
+        // The coefficients decay as j^-4, so stop at the first one below kvalue_accuracy/2.
+        // The /2 is because we have an interpolant in x and y, so we get the error from both
+        // interpolants. We keep the first coefficient below the tolerance to be conservative.
+        for (int j = 0; ; ++j) {
+            DCCosineIntegrand integrand(K, j);
+            double c = 2.*integ::int1d(integrand, 0., 0.5, 1.e-12, 5.e-15);
+            C.push_back(j == 0 ? 1.+c : c);
+            if (2*std::abs(c) < tol) break;
+        }
+        return C;
+    }
+
+    double Lanczos::uCalc(double u, const std::vector<double>& C) const
+    {
+        // The correction (described in xCalc) to preserve a uniform flux profile can be
+        // approximated by a cosine series.
+        //
+        // K(q(t)) ~= (1+E(t))^-1 ~= C[0] + 2 Sum_j C[j] cos(2 pi j t)
+        //
+        // These coefficients are calculated in dcFourierCoefficients and given here as C.
         //
         // The effect in the Fourier transform will then be a convolution by the fourier transform
-        // of (1+E(x))^-1:
+        // of (1+E(t))^-1:
         //
-        // F[(1+E(x))^-1] = 2pi (
-        //     D(k)
-        //     + K(1) (-D(k-2pi) + 2 D(k) - D(k+2pi))
-        //     + K(1)^2 (D(k-4pi) - 4 D(k-2pi) + 6 D(k) - 4 D(k+2pi) + D(k+4pi))
-        //     + K(2) (-D(k-4pi) + 2 D(k) - D(k+4pi))
-        //     + K(1) K(2) (D(k-6pi) - 2 D(k-4pi) - D(k-2pi) + 4 D(k) - D(k+2pi)
-        //                  - 2 D(k+4pi) + D(k+6pi))
-        //     + K(3) (-D(k-6pi) + 2 D(k) - D(k+6pi))
-        //     + K(1) K(3) (D(k-8pi) - 2 D(k-6pi) + D(k-4pi) - 2 D(k-2pi) + 4 D(k)
-        //                  - 2 D(k+2pi) + D(k+4pi) - 2 D(k+6pi) + D(k+8pi))
-        //     + K(4) (-D(k-8pi) + 2 D(k) - D(k+8pi))
-        //     + K(5) (-D(k-10pi) + 2 D(k) - D(k+10pi))
-        //     )
+        // F[K(q(t))] = 2pi C[0] D(k) + Sum_j 2pi C[j] (D(k + 2pi j) + D(k - 2pi j))
         //
         // where D(k) is the Dirac delta function.
         //
         // When convolved with the original F(u) (since we are multiplying in real space, it
         // becomes a convolution in k-space), we get:
         //
-        // (1 + 2K1 + 6K1^2 + 2K2 + 2K1 K2 + 2K3 + 2K1 K3 + 2K4 + 2K5) F(u)
-        // + (-K1 - 4K1^2 - K1 K2 - 2K1 K3) ( F(u-1) + F(u+1) )
-        // + (K1^2 - K2 - 2K1 K2 + K1 K3) ( F(u-2) + F(u+2) )
-        // + (K1 K2 - K3 - 2K1 K3) ( F(u-3) + F(u+3) )
-        // + (K1 K3 - K4) ( F(u-4) + F(u+4) )
-        // + (-K5) ( F(u-5) + F(u+5) )
-        //
-        // These coefficients are constant, so they are stored in _C.
+        // C[0] F(u) + Sum_j C[j] (F(u+j) + F(u-j))
 
+        double retval = uCalcRaw(u);
         if (_conserve_dc) {
-            retval *= _C[0];
-            retval += _C[1] * (uCalcRaw(u+1.) + uCalcRaw(u-1.));
-            retval += _C[2] * (uCalcRaw(u+2.) + uCalcRaw(u-2.));
-            retval += _C[3] * (uCalcRaw(u+3.) + uCalcRaw(u-3.));
-            retval += _C[4] * (uCalcRaw(u+4.) + uCalcRaw(u-4.));
-            retval += _C[5] * (uCalcRaw(u+5.) + uCalcRaw(u-5.));
+            retval *= C[0];
+            for (size_t j = 1; j < C.size(); ++j)
+                retval += C[j] * (uCalcRaw(u+j) + uCalcRaw(u-j));
         }
         return retval;
     }
@@ -795,47 +856,13 @@ namespace galsim {
 
         for(double u=0.;u<=10.;u+=0.1) dbg<<"F("<<u<<") = "<<uCalcRaw(u)<<std::endl;
 
-        _K.resize(6);
-        _K[1] = uCalcRaw(1.);
-        _K[2] = uCalcRaw(2.);
-        _K[3] = uCalcRaw(3.);
-        _K[4] = uCalcRaw(4.);
-        _K[5] = uCalcRaw(5.);
-        dbg<<"K1,2,3,4,5 = "<<_K[1]<<','<<_K[2]<<','<<_K[3]<<','<<_K[4]<<','<<_K[5]<<std::endl;
-
-        // See comments in _uCalc above.
-        // C0 = 1 + 2K1 + 6K1^2 + 2K2 + 2K1 K2 + 2K3 + 2K1 K3 + 2K4 + 2K5
-        // C1 = -K1 - 4K1^2 - K1 K2 - 2K1 K3
-        // C2 = K1^2 - K2 - 2K1 K2 + K1 K3
-        // C3 = K1 K2 - K3 - 2K1 K3
-        // C4 = K1 K3 - K4
-        // C5 = -K5
-        _C.resize(6);
-        _C[0] = 1. + 2.*(_K[1]*(1. + 3.*_K[1] + _K[2] + _K[3]) + _K[2] + _K[3] + _K[4] + _K[5]);
-        _C[1] = -_K[1] * (1. + 4.*_K[1] + _K[2] + 2.*_K[3]);
-        _C[2] = _K[1]*(_K[1] - 2.*_K[2] + _K[3]) - _K[2];
-        _C[3] = _K[1]*(_K[1] - 2.*_K[3]) - _K[3];
-        _C[4] = _K[1]*_K[3] - _K[4];
-        _C[5] = -_K[5];
-        dbg<<"C0,1,2,3,4,5 = "<<_C[0]<<','<<_C[1]<<','<<_C[2]<<','<<_C[3]<<','<<_C[4]
-            <<','<<_C[5]<<std::endl;
-
-        for (double x=0.; x<1.; x+=0.1) {
-            dbg<<"S("<<x<<") = ";
-            double sum = 0.;
-            for (int i=-_n;i<_n;++i) {
-                double val = math::sinc(x+i)*math::sinc((x+i)/_nd);
-                sum += val;
-                dbg<<val<<" + ";
+        if (_conserve_dc) {
+            if (_cache_dc[n].empty()) {
+                buildDCPolynomial();
+                _cache_dc[n] = _K;
+            } else {
+                _K = _cache_dc[n];
             }
-            dbg<<" = "<<sum<<std::endl;
-            dbg<<"Nominal S("<<x<<") = "<<
-                (1.
-                 - 2.*_K[1]*(1.-std::cos(2.*M_PI*x))
-                 - 2.*_K[2]*(1.-std::cos(4.*M_PI*x))
-                 - 2.*_K[3]*(1.-std::cos(6.*M_PI*x))
-                 - 2.*_K[4]*(1.-std::cos(8.*M_PI*x))
-                 - 2.*_K[5]*(1.-std::cos(10.*M_PI*x))) << std::endl;
         }
 
         // Strangely, not all compilers correctly setup an empty map when it is a
@@ -871,6 +898,8 @@ namespace galsim {
             _xtab->finalize();
 #endif
 
+            const std::vector<double> C = _conserve_dc ?
+                dcFourierCoefficients(_K, tol) : std::vector<double>();
             // Build utab = table of u values
             _utab.reset(new TableBuilder(Table::spline));
             // The peak second derivative of the Lanczos kernel if Fourier space empirically
@@ -880,7 +909,7 @@ namespace galsim {
                 gsparams.table_spacing * std::pow(gsparams.kvalue_accuracy/200.,0.25) / _nd;
             _uMax = 0.;
             for (double u=0.; u - _uMax < 1./_nd || u<1.1; u+=uStep) {
-                double uval = uCalc(u);
+                double uval = uCalc(u, C);
                 _utab->addEntry(u, uval);
                 if (std::abs(uval) > gsparams.kvalue_accuracy) _uMax = u;
             }
@@ -894,6 +923,7 @@ namespace galsim {
         }
     }
 
+    std::map<int,std::vector<double> > Lanczos::_cache_dc;
     std::map<Lanczos::KeyType,shared_ptr<TableBuilder> > Lanczos::_cache_xtab;
     std::map<Lanczos::KeyType,shared_ptr<TableBuilder> > Lanczos::_cache_utab;
     std::map<Lanczos::KeyType,double> Lanczos::_cache_umax;

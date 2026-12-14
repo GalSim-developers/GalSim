@@ -1275,6 +1275,19 @@ def test_conserve_dc():
     precisely in general.  What we are really testing is that a flat background input
     image has a relatively flat output image.
     """
+    # First check the raw kernl xval and kval for a variety of Lanczos order.
+    phases = np.linspace(0.0, 1.0, 101)
+    for n in [1, 2, 3, 4, 5, 6, 7, 8, 15]:
+        kernel = galsim.Lanczos(n)
+        # The shifted kernels should sum to one at any subpixel phase.
+        flat = np.zeros_like(phases)
+        for shift in range(-n, n):
+            flat += kernel.xval(phases + shift)
+        np.testing.assert_allclose(flat, 1.0, rtol=0.0, atol=1.e-10)
+        # And the Fourier DC value gives the flux, which is 1 here.
+        np.testing.assert_allclose(kernel.kval(0.0), 1.0, rtol=0.0, atol=1.e-10)
+
+    # Draw a constant field in real space and with an FFT to test both image paths.
     im1_size = 40
     scale1 = 0.23
     init_val = 1.
