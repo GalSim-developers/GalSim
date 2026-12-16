@@ -312,20 +312,22 @@ namespace galsim {
             }
             x1 = x2;
             f1 = f2;
-            x2 = _args[++i];
-            f2 = _vals[i];
 
             // Accumulate the main part of the integral
-            while (x2 <= xmax && i<size()) {
+            for (++i; i<size(); ++i) {
+                x2 = _args[i];
+                f2 = _vals[i];
+                xdbg<<"f("<<x2<<") = "<<f2<<std::endl;
+
+                // Last step need special handling below.
+                if (x2 > xmax) break;
+
                 double step = static_cast<const T*>(this)->integ_step(x1,f1,x2,f2,i);
                 xdbg<<"integration step = "<<step<<std::endl;
                 ans += step;
                 xdbg<<"ans = "<<ans<<std::endl;
                 x1 = x2;
                 f1 = f2;
-                x2 = _args[++i];
-                f2 = _vals[i];
-                xdbg<<"f("<<x2<<") = "<<f2<<std::endl;
             }
 
             // Last step also needs special handling.
