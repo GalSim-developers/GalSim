@@ -177,7 +177,7 @@ def test_names():
     remove_handler()
     logger = galsim.download_cosmos.make_logger(args)
     url, target, target_dir, link_dir, unpack_dir, do_link = get_names(args, logger)
-    assert url == 'https://zenodo.org/record/3242143/files/COSMOS_25.2_training_sample.tar.gz'
+    assert url == 'https://zenodo.org/records/3242143/files/COSMOS_25.2_training_sample.tar.gz'
     assert target_dir == galsim.meta_data.share_dir
     assert do_link is False
     assert target == os.path.join(target_dir, 'COSMOS_25.2_training_sample.tar.gz')
@@ -186,7 +186,7 @@ def test_names():
 
     args = galsim.download_cosmos.parse_args(['-d','~/share','-s','23.5'])
     url, target, target_dir, link_dir, unpack_dir, do_link = get_names(args, logger)
-    assert url == 'https://zenodo.org/record/3242143/files/COSMOS_23.5_training_sample.tar.gz'
+    assert url == 'https://zenodo.org/records/3242143/files/COSMOS_23.5_training_sample.tar.gz'
     assert target_dir == os.path.expanduser('~/share')
     assert do_link is True
     assert target == os.path.join(target_dir, 'COSMOS_23.5_training_sample.tar.gz')
@@ -195,7 +195,7 @@ def test_names():
 
     args = galsim.download_cosmos.parse_args(['-d','share','--nolink'])
     url, target, target_dir, link_dir, unpack_dir, do_link = get_names(args, logger)
-    assert url == 'https://zenodo.org/record/3242143/files/COSMOS_25.2_training_sample.tar.gz'
+    assert url == 'https://zenodo.org/records/3242143/files/COSMOS_25.2_training_sample.tar.gz'
     assert target_dir == 'share'
     assert do_link is False
     assert target == os.path.join(target_dir, 'COSMOS_25.2_training_sample.tar.gz')
@@ -208,7 +208,7 @@ class fake_urlopen:
 
     # We don't want to actually check things on the internet.  So this class fakes
     # up the real urlopen function.
-    def __init__(self, url):
+    def __init__(self, url, timeout=None):
         self.n = 10
         pass
     def __enter__(self):
