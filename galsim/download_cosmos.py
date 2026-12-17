@@ -128,7 +128,7 @@ def get_names(args, logger):
         target_dir = share_dir
         do_link = False
 
-    url = "https://zenodo.org/record/3242143/files/COSMOS_%s_training_sample.tar.gz"%(
+    url = "https://zenodo.org/records/3242143/files/COSMOS_%s_training_sample.tar.gz"%(
             args.sample)
     file_name = os.path.basename(url)
     target = os.path.join(target_dir, file_name)
@@ -142,7 +142,10 @@ def get_names(args, logger):
 def open_url(url, logger):
     for attempt in range(3):
         try:
-            return urlopen(url)
+            response = urlopen(url, timeout=60)
+            if attempt:
+                logger.warning("Retry succeeded. Zenodo accepted the request.")
+            return response
         except HTTPError as e:
             if e.code != 429 or attempt == 2:
                 raise
@@ -290,7 +293,7 @@ def download(do_download, response, target, meta, args, logger):
         with open(target, 'wb') as f:
             file_size_dl = 0
             block_sz = 32 * 1024
-            next_dot = file_size/100.  # For verbosity==1, the next size for writing a dot.
+            next_dot = 1  # For verbosity==1, the next percentage for writing a dot.
             while True:
                 buffer = response.read(block_sz)
                 if not buffer:
@@ -306,10 +309,12 @@ def download(do_download, response, target, meta, args, logger):
                     status = status + '\b'*len(status)
                     sys.stdout.write(status)
                     sys.stdout.flush()
-                elif args.verbosity >= 1 and file_size_dl > next_dot:
+                elif args.verbosity == 1 and file_size_dl >= next_dot * file_size / 100:
                     sys.stdout.write('.')
+                    if next_dot % 10 == 0:
+                        sys.stdout.write(' %d%%\n' % next_dot)
                     sys.stdout.flush()
-                    next_dot += file_size/100.
+                    next_dot += 1
         logger.info("Download complete.")
         logger.info("")
     except OSError as e:
