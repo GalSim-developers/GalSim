@@ -1368,6 +1368,9 @@ def test_ChromaticObject_shear():
 
 @timer
 def test_ChromaticObject_shift():
+    """Check equivalent ways to shift a chromatic object and the resulting image and flux.
+    """
+    # A shift gives the same image before and after applying the SED.
     im1 = galsim.ImageD(32, 32, scale=0.2)
     im2 = galsim.ImageD(32, 32, scale=0.2)
     shift = (0.1, 0.3)
@@ -1383,6 +1386,12 @@ def test_ChromaticObject_shift():
 
     check_pickle(a)
     check_pickle(b)
+
+    # There used to be a bug where ChromaticConvolution didn't handle the tuple argument
+    # correctly. Check that it is the same as the dx,dy version.
+    conv = galsim.Convolve(a, galsim.Gaussian(sigma=0.2))
+    assert conv.shift(shift) == conv.shift(*shift)
+    assert conv.shift(galsim.PositionD(*shift)) == conv.shift(*shift)
 
     # Check flux scaling
     flux = im2.array.sum()

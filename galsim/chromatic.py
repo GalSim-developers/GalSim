@@ -1226,6 +1226,7 @@ class ChromaticObject:
         # This follows along the galsim.utilities.pos_args function, but has some
         # extra bits to account for the possibility of dx,dy being functions.
         # First unpack args/kwargs
+        offset = None  # Update this when we make a function version from the input args.
         if len(args) == 0:
             # Then dx,dy need to be kwargs
             # If not, then python will raise an appropriate error.
@@ -1234,7 +1235,6 @@ class ChromaticObject:
                 dy = kwargs.pop('dy')
             except KeyError:
                 raise TypeError('shift() requires exactly 2 arguments (dx, dy)') from None
-            offset = None
         elif len(args) == 1:
             if hasattr(args[0], '__call__'):
                 try:
@@ -1250,15 +1250,13 @@ class ChromaticObject:
                     # Just make sure it is actually an array to make our life easier later.
                     offset = lambda w: np.asarray(args[0](w))
             elif isinstance(args[0], Position):
-                offset = np.asarray( (args[0].x, args[0].y) )
+                dx, dy = args[0].x, args[0].y
             else:
                 # Let python raise the appropriate exception if this isn't valid.
                 dx, dy = args[0]
-                offset = np.asarray( (dx, dy) )
         elif len(args) == 2:
             dx = args[0]
             dy = args[1]
-            offset = None
         else:
             raise TypeError("Too many arguments supplied!")
         if kwargs:
