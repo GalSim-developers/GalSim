@@ -211,6 +211,10 @@ class fake_urlopen:
     def __init__(self, url):
         self.n = 10
         pass
+    def __enter__(self):
+        return self
+    def __exit__(self, *args):
+        pass
     def info(self):
         return {
             "Server": "nginx/1.16.1",
@@ -263,8 +267,8 @@ def test_check():
     url, target, target_dir, link_dir, unpack_dir, do_link = get_names(args, logger)
 
     # Check get_meta
-    with mock.patch('galsim.download_cosmos.urlopen', fake_urlopen):
-        meta = get_meta(url, args, logger)
+    with fake_urlopen(url) as response:
+        meta = get_meta(url, response, logger)
         assert meta['Content-Length'] == "728"
         assert meta['Content-MD5'] == "e05cfe60c037c645d61ac70545cc2a99"
 
@@ -383,46 +387,55 @@ def test_download():
     This one is a little silly.  It's almost completely mocked.  But we can at least check
     that there are no bugs that would raise an exception of some sort.
     """
-    from galsim.download_cosmos import get_names, get_meta, download
+    from urllib.error import HTTPError
+    from galsim.download_cosmos import get_names, get_meta, download, open_url
 
     args = galsim.download_cosmos.parse_args(['-d','output','-q'])
     remove_handler()
     logger = galsim.download_cosmos.make_logger(args)
     url, target, target_dir, link_dir, unpack_dir, do_link = get_names(args, logger)
 
-    with mock.patch('galsim.download_cosmos.urlopen', fake_urlopen):
-        meta = get_meta(url, args, logger)
+    # After a 429, wait as requested and use the same response for metadata and data.
+    error = HTTPError(url, 429, 'Too Many Requests', {'Retry-After': '17'}, None)
+    with mock.patch('galsim.download_cosmos.urlopen', side_effect=[error, fake_urlopen(url)]), \
+         mock.patch('time.sleep') as sleep:
+        response = open_url(url, logger)
+        sleep.assert_called_once_with(17)
+        meta = get_meta(url, response, logger)
 
         print('Start download with verbosity = 2')
-        download(True, url, target, meta, args, logger)
+        download(True, response, target, meta, args, logger)
+        assert os.path.getsize(target) == 800
 
-        print('Start download with verbosity = 1')
-        args.verbosity = 1
-        download(True, url, target, meta, args, logger)
+    # Retry at most twice, even if Zenodo keeps rate limiting us.
+    with mock.patch('galsim.download_cosmos.urlopen', side_effect=error), \
+         mock.patch('time.sleep') as sleep:
+        assert_raises(HTTPError, open_url, url, logger)
+        assert sleep.call_count == 2
 
-        print('Start download with verbosity = 3')
-        args.verbosity = 3
-        download(True, url, target, meta, args, logger)
+    # The other verbosity levels also download the file.
+    for verbosity in [1, 3, 0]:
+        args.verbosity = verbosity
+        download(True, fake_urlopen(url), target, meta, args, logger)
 
-        print('Start download with verbosity = 0')
-        args.verbosity = 0
-        download(True, url, target, meta, args, logger)
+    # Skipping the download leaves the response unread.
+    with fake_urlopen(url) as response:
+        download(False, response, target, meta, args, logger)
+        assert response.n == 10
 
-        print("Don't download")
-        download(False, url, target, meta, args, logger)
-
+        # Report common errors with suggestions for fixing them.
         fake_urlopen.err = 'Permission denied'
         with CaptureLog() as cl:
-            assert_raises(OSError, download, True, url, target, meta, args, cl.logger)
+            assert_raises(OSError, download, True, response, target, meta, args, cl.logger)
         assert "Rerun using sudo" in cl.output
 
         fake_urlopen.err = 'Disk quota exceeded'
         with CaptureLog() as cl:
-            assert_raises(OSError, download, True, url, target, meta, args, cl.logger)
+            assert_raises(OSError, download, True, response, target, meta, args, cl.logger)
         assert "You might need to download this in an alternate location" in cl.output
 
         fake_urlopen.err = 'gack'
-        assert_raises(OSError, download, True, url, target, meta, args, logger)
+        assert_raises(OSError, download, True, response, target, meta, args, logger)
     fake_urlopen.err = None
 
 @timer
