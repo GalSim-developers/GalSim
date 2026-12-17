@@ -1282,7 +1282,7 @@ class ChromaticObject:
         Returns:
             the shifted object.
         """
-        return transform.Transform(self, offset=_PositionD(dx,dy))
+        return transform.Transform(self, offset=(dx,dy))
 
 
 class InterpolatedChromaticObject(ChromaticObject):
