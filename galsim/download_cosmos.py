@@ -22,6 +22,8 @@ A program to download the COSMOS RealGalaxy catalog for use with GalSim.
 import os, sys, tarfile, subprocess, shutil, json
 import argparse
 import logging
+import time
+from urllib.error import HTTPError
 from urllib.request import urlopen
 
 from ._version import __version__ as version
@@ -137,12 +139,23 @@ def get_names(args, logger):
 
     return url, target, target_dir, link_dir, unpack_dir, do_link
 
-def get_meta(url, args, logger):
+def open_url(url, logger):
+    for attempt in range(3):
+        try:
+            return urlopen(url)
+        except HTTPError as e:
+            if e.code != 429 or attempt == 2:
+                raise
+            e.close()
+            delay = int(e.headers.get('Retry-After', 60))
+            logger.warning("Too many requests. Retrying in %d seconds.", delay)
+            time.sleep(delay)
+
+def get_meta(url, response, logger):
     logger.info('')
 
     # See how large the file to be downloaded is.
-    u = urlopen(url)
-    meta = u.info()
+    meta = response.info()
     logger.debug("Meta information about url:\n%s",str(meta))
     file_name = os.path.basename(url)
     file_size = int(meta.get("Content-Length"))
@@ -265,10 +278,9 @@ def check_existing(target, unpack_dir, meta, args, logger):
                 do_download = False
     return do_download
 
-def download(do_download, url, target, meta, args, logger):
+def download(do_download, response, target, meta, args, logger):
     if not do_download: return
     logger.info("")
-    u = urlopen(url)
     # This bit is based on one of the answers here: (by PabloG)
     # http://stackoverflow.com/questions/22676/how-do-i-download-a-file-over-http-using-python
     # The progress feature in that answer is important here, since downloading such a large file
@@ -280,7 +292,7 @@ def download(do_download, url, target, meta, args, logger):
             block_sz = 32 * 1024
             next_dot = file_size/100.  # For verbosity==1, the next size for writing a dot.
             while True:
-                buffer = u.read(block_sz)
+                buffer = response.read(block_sz)
                 if not buffer:
                     break
 
@@ -449,13 +461,14 @@ def download_cosmos(args, logger):
 
     url, target, target_dir, link_dir, unpack_dir, do_link = get_names(args, logger)
 
-    meta = get_meta(url, args, logger)
+    with open_url(url, logger) as response:
+        meta = get_meta(url, response, logger)
 
-    # Check if the file already exists and if it is the right size
-    do_download = check_existing(target, unpack_dir, meta, args, logger)
+        # Check if the file already exists and if it is the right size
+        do_download = check_existing(target, unpack_dir, meta, args, logger)
 
-    # Download the tarball
-    download(do_download, url, target, meta, args, logger)
+        # Download the tarball
+        download(do_download, response, target, meta, args, logger)
 
     # Unpack the tarball
     do_unpack = check_unpack(do_download, unpack_dir, target, args)
