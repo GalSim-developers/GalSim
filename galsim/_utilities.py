@@ -177,20 +177,42 @@ class LRU_Cache:
     overwritten on a cache miss.
 
     Parameters:
-        user_function:  A python function to cache.
+        user_function:  A python function to cache. Omit it when specifying the cache size in
+                        decorator syntax.
         maxsize:        Maximum number of inputs to cache.  [Default: 1024]
 
     Example::
 
-        >>> def slow_function(*args) # A slow-to-evaluate python function
-        >>>    ...
+        >>> def slow_function(*args): # A slow-to-evaluate python function
+        ...    ...
         >>>
         >>> v1 = slow_function(*k1)  # Calling function is slow
         >>> v1 = slow_function(*k1)  # Calling again with same args is still slow
         >>> cache = galsim.utilities.LRU_Cache(slow_function)
         >>> v1 = cache(*k1)  # Returns slow_function(*k1), slowly the first time
         >>> v1 = cache(*k1)  # Returns slow_function(*k1) again, but fast this time.
+
+    You can also use this as a decorator, which usually provides a simpler syntax:
+
+        >>> @LRU_Cache
+        ... def slow_function(*args):
+        ...    ...
+
+    The default cache size is 1024. For a smaller cache use ``maxsize``. E.g.
+
+        >>> @LRU_Cache(maxsize=10)
+        ... def slow_function(*args):
+        ...    ...
+
+    You can also resize the cache after creation by calling `resize` on the wrapped function:
+
+        >>> slow_function.resize(20)
     """
+    def __new__(cls, user_function=None, maxsize=1024):
+        if user_function is None:
+            return functools.partial(cls, maxsize=maxsize)
+        return super().__new__(cls)
+
     def __init__(self, user_function, maxsize=1024):
         # Link layout:     [PREV, NEXT, KEY, RESULT]
         self.root = [None, None, None, None]
@@ -198,6 +220,8 @@ class LRU_Cache:
         self.cache = {}
         self.maxsize = maxsize
         self.clear()
+        # Make the wrapper have the original function's name and doc string.
+        functools.update_wrapper(self, user_function, updated=())
 
     def clear(self):
         self.root = [None, None, None, None]
@@ -211,23 +235,25 @@ class LRU_Cache:
             cache[key] = last[1] = last = [last, root, key, None]
         root[0] = last
 
-    def __call__(self, *key):
+    def __call__(self, /, *args, **kwargs):
+        key = (args, tuple(kwargs.items()) if kwargs else ())
         cache = self.cache
         root = self.root
         link = cache.get(key)
         if link is not None:
             # Cache hit: move link to last position
             link_prev, link_next, _, result = link
-            link_prev[1] = link_next
-            link_next[0] = link_prev
-            last = root[0]
-            last[1] = root[0] = link
-            link[0] = last
-            link[1] = root
+            if link_next is not root:
+                link_prev[1] = link_next
+                link_next[0] = link_prev
+                last = root[0]
+                last[1] = root[0] = link
+                link[0] = last
+                link[1] = root
             return result
         # Cache miss: evaluate and insert new key/value at root, then increment root
         #             so that just-evaluated value is in last position.
-        result = self.user_function(*key)
+        result = self.user_function(*args, **kwargs)
         root = self.root  # re-establish root in case user_function modified it due to recursion
         root[2] = key
         root[3] = result

@@ -331,7 +331,11 @@ def getPSF(SCA, bandpass,
 
     return psf
 
-def __make_aperture(SCA, pupil_plane_type, pupil_bin, wave, gsparams):
+
+# Usually a given run will only need one or a few different apertures for repeated getPSF calls.
+# So cache those apertures here to avoid having to remake them.
+@LRU_Cache
+def _make_aperture(SCA, pupil_plane_type, pupil_bin, wave, gsparams):
     # Load the pupil plane image.
     if pupil_plane_type == 'long':
         pupil_plane_im = os.path.join(meta_data.share_dir, 'roman',
@@ -359,9 +363,6 @@ def __make_aperture(SCA, pupil_plane_type, pupil_bin, wave, gsparams):
                     gsparams=gsparams)
     return aper
 
-# Usually a given run will only need one or a few different apertures for repeated getPSF calls.
-# So cache those apertures here to avoid having to remake them.
-_make_aperture = LRU_Cache(__make_aperture)
 
 def _get_single_PSF(SCA, bandpass, SCA_pos, pupil_bin,
                     n_waves, extra_aberrations, wavelength,

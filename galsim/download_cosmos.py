@@ -22,6 +22,8 @@ A program to download the COSMOS RealGalaxy catalog for use with GalSim.
 import os, sys, tarfile, subprocess, shutil, json
 import argparse
 import logging
+import time
+from urllib.error import HTTPError
 from urllib.request import urlopen
 
 from ._version import __version__ as version
@@ -126,7 +128,7 @@ def get_names(args, logger):
         target_dir = share_dir
         do_link = False
 
-    url = "https://zenodo.org/record/3242143/files/COSMOS_%s_training_sample.tar.gz"%(
+    url = "https://zenodo.org/records/3242143/files/COSMOS_%s_training_sample.tar.gz"%(
             args.sample)
     file_name = os.path.basename(url)
     target = os.path.join(target_dir, file_name)
@@ -137,12 +139,26 @@ def get_names(args, logger):
 
     return url, target, target_dir, link_dir, unpack_dir, do_link
 
-def get_meta(url, args, logger):
+def open_url(url, logger):
+    for attempt in range(3):  # pragme: no branch
+        try:
+            response = urlopen(url, timeout=60)
+            if attempt:
+                logger.warning("Retry succeeded. Zenodo accepted the request.")
+            return response
+        except HTTPError as e:
+            if e.code != 429 or attempt == 2:
+                raise
+            e.close()
+            delay = int(e.headers.get('Retry-After', 60))
+            logger.warning("Too many requests. Retrying in %d seconds.", delay)
+            time.sleep(delay)
+
+def get_meta(url, response, logger):
     logger.info('')
 
     # See how large the file to be downloaded is.
-    u = urlopen(url)
-    meta = u.info()
+    meta = response.info()
     logger.debug("Meta information about url:\n%s",str(meta))
     file_name = os.path.basename(url)
     file_size = int(meta.get("Content-Length"))
@@ -265,10 +281,9 @@ def check_existing(target, unpack_dir, meta, args, logger):
                 do_download = False
     return do_download
 
-def download(do_download, url, target, meta, args, logger):
+def download(do_download, response, target, meta, args, logger):
     if not do_download: return
     logger.info("")
-    u = urlopen(url)
     # This bit is based on one of the answers here: (by PabloG)
     # http://stackoverflow.com/questions/22676/how-do-i-download-a-file-over-http-using-python
     # The progress feature in that answer is important here, since downloading such a large file
@@ -278,9 +293,9 @@ def download(do_download, url, target, meta, args, logger):
         with open(target, 'wb') as f:
             file_size_dl = 0
             block_sz = 32 * 1024
-            next_dot = file_size/100.  # For verbosity==1, the next size for writing a dot.
+            next_dot = 1  # For verbosity==1, the next percentage for writing a dot.
             while True:
-                buffer = u.read(block_sz)
+                buffer = response.read(block_sz)
                 if not buffer:
                     break
 
@@ -294,10 +309,12 @@ def download(do_download, url, target, meta, args, logger):
                     status = status + '\b'*len(status)
                     sys.stdout.write(status)
                     sys.stdout.flush()
-                elif args.verbosity >= 1 and file_size_dl > next_dot:
+                elif args.verbosity == 1 and file_size_dl >= next_dot * file_size / 100:
                     sys.stdout.write('.')
+                    if next_dot % 10 == 0:
+                        sys.stdout.write(' %d%%\n' % next_dot)
                     sys.stdout.flush()
-                    next_dot += file_size/100.
+                    next_dot += 1
         logger.info("Download complete.")
         logger.info("")
     except OSError as e:
@@ -362,7 +379,10 @@ def unpack(do_unpack, target, target_dir, unpack_dir, meta, args, logger):
             if hasattr(tarfile, 'data_filter'):
                 # New feature in py3.12.  If you don't use it, you get a deprecation warning.
                 tar.extractall(path, members, numeric_owner=numeric_owner, filter='data')
-            else:
+            else:  # pragma: no cover
+                # The feature has been back ported to 3.9+, so this fallback should almost
+                # never be necessary anymore. But for people who haven't updated their
+                # Python distro since 2023...  ;-)
                 tar.extractall(path, members, numeric_owner=numeric_owner)
 
         safe_extract(tar, target_dir)
@@ -449,13 +469,14 @@ def download_cosmos(args, logger):
 
     url, target, target_dir, link_dir, unpack_dir, do_link = get_names(args, logger)
 
-    meta = get_meta(url, args, logger)
+    with open_url(url, logger) as response:
+        meta = get_meta(url, response, logger)
 
-    # Check if the file already exists and if it is the right size
-    do_download = check_existing(target, unpack_dir, meta, args, logger)
+        # Check if the file already exists and if it is the right size
+        do_download = check_existing(target, unpack_dir, meta, args, logger)
 
-    # Download the tarball
-    download(do_download, url, target, meta, args, logger)
+        # Download the tarball
+        download(do_download, response, target, meta, args, logger)
 
     # Unpack the tarball
     do_unpack = check_unpack(do_download, unpack_dir, target, args)
