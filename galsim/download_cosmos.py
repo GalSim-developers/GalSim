@@ -140,7 +140,7 @@ def get_names(args, logger):
     return url, target, target_dir, link_dir, unpack_dir, do_link
 
 def open_url(url, logger):
-    for attempt in range(3):
+    for attempt in range(3):  # pragme: no branch
         try:
             response = urlopen(url, timeout=60)
             if attempt:
