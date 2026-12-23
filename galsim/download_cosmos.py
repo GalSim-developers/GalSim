@@ -143,16 +143,26 @@ def open_url(url, logger):
     for attempt in range(3):
         try:
             response = urlopen(url, timeout=60)
-            if attempt:
-                logger.warning("Retry succeeded. Zenodo accepted the request.")
-            return response
         except HTTPError as e:
-            if e.code != 429 or attempt == 2:
+            if e.code != 429:
                 raise
-            e.close()
             delay = int(e.headers.get('Retry-After', 60))
-            logger.warning("Too many requests. Retrying in %d seconds.", delay)
-            time.sleep(delay)
+            e.close()
+            error = e
+        else:
+            size = response.info().get('Content-Length')
+            logger.info("Received response. Content-Length = %s", size)
+            if size is not None:
+                if attempt:
+                    logger.warning("Retry succeeded. Zenodo accepted the request.")
+                return response
+            response.close()
+            delay = 60
+            error = OSError("Missing Content-Length")
+        if attempt == 2:
+            raise error
+        logger.warning("%s. Retrying in %d seconds.", error, delay)
+        time.sleep(delay)
 
 def get_meta(url, response, logger):
     logger.info('')
