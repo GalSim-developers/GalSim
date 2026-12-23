@@ -144,7 +144,7 @@ def open_url(url, logger):
         try:
             response = urlopen(url, timeout=60)
         except HTTPError as e:
-            if e.code != 429:
+            if e.code != 429:  # pragma: no cover
                 raise
             delay = int(e.headers.get('Retry-After', 60))
             e.close()
