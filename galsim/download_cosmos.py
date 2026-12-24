@@ -32,6 +32,7 @@ from .utilities import ensure_dir
 from .main import make_logger
 
 script_name = 'galsim_download_cosmos'
+progress_interval_mb = 100
 
 def parse_args(command_args):
     """Handle the command line arguments using either argparse (if available) or optparse.
@@ -295,8 +296,8 @@ def download(do_download, response, target, meta, args, logger):
         with open(target + '.part', 'wb') as f:
             file_size_dl = 0
             block_sz = 32 * 1024
-            next_dot = 1  # For verbosity==1, the next percentage for writing a dot.
-            next_mb = 100
+            next_percent = 10
+            next_mb = progress_interval_mb
             while True:
                 buffer = response.read(block_sz)
                 if not buffer:
@@ -307,21 +308,19 @@ def download(do_download, response, target, meta, args, logger):
 
                 # Status bar
                 if not file_size:
-                    if args.verbosity and file_size_dl >= next_mb * 1024**2:
-                        print("Downloaded %d MiB" % next_mb, flush=True)
-                        next_mb += 100
+                    if file_size_dl >= next_mb * 1024**2:
+                        logger.warning("Downloaded %d MiB", next_mb)
+                        next_mb += progress_interval_mb
                 elif args.verbosity >= 2:
                     status = r"Downloading: %5d / %d MBytes  [%3.2f%%]" % (
                         file_size_dl/1024**2, file_size/1024**2, file_size_dl*100./file_size)
                     status = status + '\b'*len(status)
                     sys.stdout.write(status)
                     sys.stdout.flush()
-                elif args.verbosity == 1 and file_size_dl >= next_dot * file_size / 100:
-                    sys.stdout.write('.')
-                    if next_dot % 10 == 0:
-                        sys.stdout.write(' %d%%\n' % next_dot)
-                    sys.stdout.flush()
-                    next_dot += 1
+                elif file_size_dl * 100 >= next_percent * file_size:
+                    percent = file_size_dl * 100 // file_size
+                    logger.warning("Downloaded %d%%", percent)
+                    next_percent = (percent // 10 + 1) * 10
         os.replace(target + '.part', target)
         logger.info("Download complete.")
         logger.info("")

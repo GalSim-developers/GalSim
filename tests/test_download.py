@@ -410,12 +410,14 @@ def test_download():
     # Zenodo can send the archive in chunks without specifying its total size.
     chunked = fake_urlopen(url)
     chunked.info = lambda: {'Transfer-Encoding': 'chunked'}
-    chunked.n = 3
-    with mock.patch('galsim.download_cosmos.urlopen', return_value=chunked):
+    # Report progress every MiB so this small download crosses two thresholds.
+    chunked.n = 30000  # 80 bytes per read
+    with mock.patch('galsim.download_cosmos.urlopen', return_value=chunked), \
+         mock.patch('galsim.download_cosmos.progress_interval_mb', 1):
         with open_url(url, logger) as response:
             headers = get_meta(url, response, logger)
             download(True, response, target, headers, args, logger)
-    assert os.path.getsize(target) == 240
+    assert os.path.getsize(target) == 30000 * 80
     assert not galsim.download_cosmos.check_existing(target, unpack_dir, headers, args, logger)
 
     # Retry at most twice, even if Zenodo keeps rate limiting us.
