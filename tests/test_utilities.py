@@ -830,6 +830,11 @@ def test_interleaveImages():
 
 @timer
 def test_python_LRU_Cache():
+    """Check cache hits, eviction, resizing, and clearing cached values.
+    """
+    import gc
+    import weakref
+
     f = lambda x: x+1
     size = 10
     # Test correct size cache gets created
@@ -877,6 +882,19 @@ def test_python_LRU_Cache():
 
     assert_raises(ValueError, cache.resize, 0)
     assert_raises(ValueError, cache.resize, -20)
+
+    # Clearing the cache should release cached values immediately, without waiting for GC.
+    cache = galsim.utilities.LRU_Cache(np.array, maxsize=2)
+    ref = weakref.ref(cache(1))
+    assert ref() is not None
+    gc.disable()
+    try:
+        cache.clear()
+        assert ref() is None
+    finally:
+        gc.enable()
+    assert cache(1) == 1
+    assert len(cache.cache) == 2
 
 
 @timer

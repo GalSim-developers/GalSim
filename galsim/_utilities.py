@@ -200,6 +200,10 @@ class LRU_Cache:
         self.clear()
 
     def clear(self):
+        # Break the circular references between links so clearing the cache releases
+        # the cached objects immediately, without waiting for garbage collection.
+        for link in self.cache.values():
+            link[0] = link[1] = None
         self.root = [None, None, None, None]
         root = self.root
         cache = self.cache
