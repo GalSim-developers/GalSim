@@ -28,7 +28,7 @@ from .gsparams import GSParams
 from .image import Image
 from .bounds import _BoundsI
 from .position import PositionD, _PositionD
-from .interpolant import Quintic
+from .interpolant import Lanczos, Quintic
 from .utilities import convert_interpolant, lazy_property, doc_inherit, basestring
 from .random import BaseDeviate
 from . import _galsim
@@ -89,13 +89,20 @@ class InterpolatedImage(GSObject):
     ``wcs`` that is native to the `Image`.
 
     The user may optionally specify an interpolant, ``x_interpolant``, for real-space manipulations
-    (e.g., shearing, resampling).  If none is specified, then by default, a `Quintic` interpolant is
-    used.  The user may also choose to specify two quantities that can affect the Fourier space
+    (e.g., shearing, resampling).  If none is specified, then by default, a `Lanczos`
+    interpolant is used, which is appropriate for images drawn as samples of an underlying
+    true profile (e.g. the kinds of images drawn by GalSim or observed by telescopes).
+    The mathematically ferfect interpolant would be `SincInterpolant`, but its kernel extends
+    infinitely far in every direction, so `Lanczos` is an approximation.
+    The default uses order=7, which is reasonably efficient. You can specify a higher order
+    using the string shorthand. E.g. ``x_interpolant='lanczos15'``.
+
+    The user may also choose to specify two quantities that can affect the Fourier space
     convolution: the k-space interpolant (``k_interpolant``) and the amount of padding to include
-    around the original images (``pad_factor``).  The default values for ``x_interpolant``,
-    ``k_interpolant``, and ``pad_factor`` were chosen based on the tests of branch #389 to reach
+    around the original images (``pad_factor``).  The defaults are ``k_interpolant='Quintic'``
+    and ``pad_factor=4``. These were chosen based on the tests of branch #389 to reach
     good accuracy without being excessively slow.  Users should be particularly wary about changing
-    ``k_interpolant`` and ``pad_factor`` from the defaults without careful testing.  The user is
+    the defaults without careful testing.  The user is
     given complete freedom to choose interpolants and pad factors, and no warnings are raised when
     the code is modified to choose some combination that is known to give significant error.  More
     details can be found in http://arxiv.org/abs/1401.2636, especially table 1, and in comment
@@ -153,7 +160,7 @@ class InterpolatedImage(GSObject):
         x_interpolant:      Either an `Interpolant` instance or a string indicating which real-space
                             interpolant should be used.  Options are 'nearest', 'sinc', 'linear',
                             'cubic', 'quintic', or 'lanczosN' where N should be the integer order
-                            to use. [default: galsim.Quintic()]
+                            to use. [default: galsim.Lanczos(7)]
         k_interpolant:      Either an `Interpolant` instance or a string indicating which k-space
                             interpolant should be used.  Options are 'nearest', 'sinc', 'linear',
                             'cubic', 'quintic', or 'lanczosN' where N should be the integer order
@@ -326,7 +333,7 @@ class InterpolatedImage(GSObject):
         # are of a valid type
         self._gsparams = GSParams.check(gsparams)
         if x_interpolant is None:
-            self._x_interpolant = Quintic(gsparams=self._gsparams)
+            self._x_interpolant = Lanczos(7, gsparams=self._gsparams)
         else:
             self._x_interpolant = convert_interpolant(x_interpolant).withGSParams(self._gsparams)
         if k_interpolant is None:
@@ -383,6 +390,8 @@ class InterpolatedImage(GSObject):
         self._flux = self._getFlux(flux, normalization)
         self._calculate_stepk = calculate_stepk
         self._calculate_maxk = calculate_maxk
+        self._force_stepk = _force_stepk
+        self._force_maxk = _force_maxk
         self._stepk = self._getStepK(calculate_stepk, _force_stepk)
         self._maxk = self._getMaxK(calculate_maxk, _force_maxk)
 
@@ -393,12 +402,10 @@ class InterpolatedImage(GSObject):
         ret._gsparams = GSParams.check(gsparams, self.gsparams, **kwargs)
         ret._x_interpolant = self._x_interpolant.withGSParams(ret._gsparams, **kwargs)
         ret._k_interpolant = self._k_interpolant.withGSParams(ret._gsparams, **kwargs)
-        if (ret._gsparams.folding_threshold != self._gsparams.folding_threshold
-            and self.flux != 0.):
-            ret._stepk = ret._getStepK(self._calculate_stepk, 0.)
-        if (ret._gsparams.maxk_threshold != self._gsparams.maxk_threshold
-            and self.flux != 0.):
-            ret._maxk = ret._getMaxK(self._calculate_maxk, 0.)
+        if ret._gsparams.folding_threshold != self._gsparams.folding_threshold:
+            ret._stepk = ret._getStepK(self._calculate_stepk, self._force_stepk)
+        if ret._gsparams.maxk_threshold != self._gsparams.maxk_threshold:
+            ret._maxk = ret._getMaxK(self._calculate_maxk, self._force_maxk)
         return ret
 
     @lazy_property
@@ -591,22 +598,18 @@ class InterpolatedImage(GSObject):
         # units required by the C++ layer below.  Also note that profile recentering for even-sized
         # images (see the ._adjust_offset step below) leads to automatic reduction of stepK slightly
         # below what is provided here, while maxK is preserved.
+        self._flux_radius = None
         if _force_stepk > 0.:
             return _force_stepk
         elif calculate_stepk:
-            if calculate_stepk is True:
-                im = self._image
-            else:
-                # If not a bool, then value is max_stepk
-                R = int(math.ceil(math.pi / calculate_stepk))
-                b = _BoundsI(-R, R, -R, R)
-                b = self._image.bounds & b
-                im = self._image[b]
             thresh = (1.-self.gsparams.folding_threshold) * self._image_flux
-            R = _galsim.CalculateSizeContainingFlux(self._image._image, thresh)
+            self._flux_radius = _galsim.CalculateSizeContainingFlux(self._image._image, thresh)
+            stepk = self._getSimpleStepK(self._flux_radius)
+            max_stepk = 0. if calculate_stepk is True else float(calculate_stepk)
+            return min(stepk, max_stepk) if max_stepk > 0. else stepk
         else:
             R = np.max(self._image.array.shape) / 2. - 0.5
-        return self._getSimpleStepK(R)
+            return self._getSimpleStepK(R)
 
     def _getSimpleStepK(self, R):
         min_scale = self._wcs._minScale()
@@ -623,13 +626,12 @@ class InterpolatedImage(GSObject):
         elif calculate_maxk:
             self._maxk = 0.
             self._sbp
-            if calculate_maxk is True:
-                self._sbii.calculateMaxK(0.)
-            else:
-                # If not a bool, then value is max_maxk
-                self._sbii.calculateMaxK(float(calculate_maxk))
+            max_maxk = 0. if calculate_maxk is True else float(calculate_maxk)
+            self._sbii.calculateMaxK(max_maxk * max_scale)
             self.__dict__.pop('_sbp')  # Need to remake it.
-            return self._sbii.maxK() / max_scale
+            maxk = self._sbii.maxK() / max_scale
+            # The estimate can include one bin beyond the search limit.
+            return min(maxk, max_maxk) if max_maxk > 0. else maxk
         else:
             return self._x_interpolant.krange / max_scale
 
@@ -741,7 +743,7 @@ class InterpolatedImage(GSObject):
         self._sbp.drawK(image._image, image.scale, _jac)
 
 
-def _InterpolatedImage(image, x_interpolant=Quintic(), k_interpolant=Quintic(),
+def _InterpolatedImage(image, x_interpolant=Lanczos(7), k_interpolant=Quintic(),
                        use_true_center=True, offset=None, gsparams=None,
                        force_stepk=0., force_maxk=0.):
     """Approximately equivalent to `InterpolatedImage`, but with fewer options and no sanity checks.
@@ -763,7 +765,7 @@ def _InterpolatedImage(image, x_interpolant=Quintic(), k_interpolant=Quintic(),
     Parameters:
         image:              The `Image` from which to construct the object.
         x_interpolant:      An `Interpolant` instance for real-space interpolation
-                            [default: Quintic]
+                            [default: Lanczos(7)]
         k_interpolant:      An `Interpolant` instance for k-space interpolation [default: Quintic]
         use_true_center:    Whether to adjust the offset by the difference between the integer
                             center and the true center. For odd-sized images, this does nothing,
@@ -807,6 +809,10 @@ def _InterpolatedImage(image, x_interpolant=Quintic(), k_interpolant=Quintic(),
         ret._image = ret._xim[ret._image.bounds]
     ret._pad_image = ret._image
 
+    ret._calculate_stepk = ret._calculate_maxk = False
+    ret._flux_radius = None
+    ret._force_stepk = force_stepk
+    ret._force_maxk = force_maxk
     if force_stepk == 0.:
         ret._stepk = ret._getSimpleStepK(np.max(ret._image.array.shape) / 2. - 0.5)
     else:

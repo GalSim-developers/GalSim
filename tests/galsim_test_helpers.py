@@ -267,13 +267,12 @@ def check_basic(prof, name, approx_maxsb=False, scale=None, do_x=True, do_k=True
 def do_shoot(prof, img, name):
     # For photon shooting, we calculate the number of photons to use based on the target
     # accuracy we are shooting for.  (Pun intended.)
-    # For each pixel,
+    # For positive photons in each pixel,
     # uncertainty = sqrt(N_pix) * flux_photon = sqrt(N_tot * flux_pix / flux_tot) * flux_tot / N_tot
     #             = sqrt(flux_pix) * sqrt(flux_tot) / sqrt(N_tot)
     # This is largest for the brightest pixel.  So we use:
     # uncertainty = rtol * flux_max
     # => N_tot = flux_tot / flux_max / rtol**2
-    # Then we multiply by 10 to get a 3 sigma buffer
     rtol = 2.e-2
 
     test_flux = 1.8
@@ -293,9 +292,14 @@ def do_shoot(prof, img, name):
     print('flux_max = ',flux_max)
     flux_tot = img.array.sum(dtype=float)
     print('flux_tot = ',flux_tot)
+    # Set the absolute tolerance to 3 times the estimated rms error in the brightest pixel.
     atol = flux_max * rtol * 3
 
     nphot = flux_tot / flux_max / rtol**2
+    # As in GSObject._calculate_nphotons, account for cancellation of signed photons.
+    # eta is the fraction of photons with negative weight.
+    eta = prof.negative_flux / (prof.positive_flux + prof.negative_flux)
+    nphot /= (1 - 2 * eta)**2
     print('nphot = ',nphot)
     img2 = img.copy()
 

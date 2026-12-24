@@ -28,13 +28,13 @@ from .gsobject import GSObject
 from .gsparams import GSParams
 from .bounds import BoundsI
 from .utilities import lazy_property, doc_inherit, convert_interpolant, merge_sorted
-from .interpolant import Quintic
+from .interpolant import Quintic, SincInterpolant
 from .interpolatedimage import InterpolatedImage, _InterpolatedKImage
 from .convolve import Convolve, Deconvolve
 from .image import Image, ImageCD
 from .correlatednoise import UncorrelatedNoise, BaseCorrelatedNoise, CovarianceSpectrum
 from .errors import GalSimValueError, GalSimIncompatibleValuesError
-from .errors import GalSimIndexError
+from .errors import GalSimIndexError, GalSimRangeError
 from .table import LookupTable
 from .random import BaseDeviate, UniformDeviate
 from .sed import SED
@@ -200,6 +200,9 @@ class RealGalaxy(GSObject):
             raise TypeError("The rng provided to RealGalaxy is not a BaseDeviate")
         self.rng = rng
 
+        if pad_factor <= 0.:
+            raise GalSimRangeError("Invalid pad_factor <= 0 in RealGalaxy", pad_factor, 0.)
+
         if flux is not None and flux_rescale is not None:
             raise GalSimIncompatibleValuesError(
                 "Cannot supply a flux and a flux rescaling factor.",
@@ -290,10 +293,29 @@ class RealGalaxy(GSObject):
         else:
             noise_pad = 0.
 
+        if x_interpolant is None:
+            x_interpolant = SincInterpolant()
+        else:
+            x_interpolant = convert_interpolant(x_interpolant)
+
+        psf_stepk = gal_stepk = 0.
+        psf_maxk = 0.
+        if isinstance(x_interpolant, SincInterpolant):
+            # The default SincInterpolant has highly extended wings. This is fine for
+            # most things, but the default calculation for stepk would give it an
+            # impractically fine Fourier grid spacing. Just use the Nyquist spacing.
+            psf_stepk = 2*np.pi / (self.psf_image.scale * max(self.psf_image.array.shape))
+            gal_stepk = 2*np.pi / (self.gal_image.scale * max(self.gal_image.array.shape))
+            gal_stepk = min(gal_stepk, psf_stepk)
+            # The sinc-interpolated PSF is zero past the native Nyquist frequency.
+            # (Let InterpolatedImage figure out a good maxk for the galaxy.)
+            psf_maxk = np.pi / self.psf_image.scale
+
         # Build the InterpolatedImage of the PSF.
         self.original_psf = InterpolatedImage(
             self.psf_image, x_interpolant=x_interpolant, k_interpolant=k_interpolant,
-            flux=1.0, gsparams=self._gsparams)
+            flux=1.0, gsparams=self._gsparams,
+            _force_stepk=psf_stepk, _force_maxk=psf_maxk)
         logger.debug('RealGalaxy %d: Made original_psf',use_index)
 
         # Build the InterpolatedImage of the galaxy.
@@ -305,7 +327,8 @@ class RealGalaxy(GSObject):
                 pad_factor=pad_factor, noise_pad_size=noise_pad_size,
                 calculate_stepk=self.original_psf.stepk,
                 calculate_maxk=self.original_psf.maxk,
-                noise_pad=noise_pad, rng=self.rng, gsparams=self._gsparams)
+                noise_pad=noise_pad, rng=self.rng, gsparams=self._gsparams,
+                _force_stepk=gal_stepk)
         logger.debug('RealGalaxy %d: Made original_gal',use_index)
 
         # Only alter normalization if a change is requested
@@ -981,6 +1004,9 @@ class ChromaticRealGalaxy(ChromaticSum):
                                 ``len(real_galaxy_catalogs)`` SEDs that are polynomials in
                                 wavelength.  Note that if given, ``len(SEDs)`` must equal
                                 ``len(real_galaxy_catalogs)``. [default: None]
+        x_interpolant:          An `Interpolant` instance or string specifying the real-space
+                                interpolant for the input galaxy images.
+                                [default: galsim.SincInterpolant()]
         k_interpolant:          Either an `Interpolant` instance or a string indicating which
                                 k-space interpolant should be used.  Options are 'nearest', 'sinc',
                                 'linear', 'cubic', 'quintic', or 'lanczosN' where N should be the
@@ -1021,7 +1047,8 @@ class ChromaticRealGalaxy(ChromaticSum):
 
     """
     # TODO: SEDs isn't implemented yet in config parser.
-    _opt_params = { "k_interpolant" : str ,
+    _opt_params = { "x_interpolant" : str ,
+                    "k_interpolant" : str ,
                     "maxk" : float,
                     "pad_factor" : float,
                     "noise_pad_size" : float,
@@ -1108,6 +1135,9 @@ class ChromaticRealGalaxy(ChromaticSum):
                                 galaxies as sums of separable profiles.  By default, it will use
                                 ``len(images)`` SEDs that are polynomials in wavelength.  Note that
                                 if given, ``len(SEDs)`` must equal ``len(images)``. [default: None]
+            x_interpolant:      An `Interpolant` instance or string specifying the real-space
+                                interpolant for the input galaxy images.
+                                [default: galsim.SincInterpolant()]
             k_interpolant:      Either an `Interpolant` instance or a string indicating which
                                 k-space interpolant should be used.  Options are 'nearest', 'sinc',
                                 'linear', 'cubic', 'quintic', or 'lanczosN' where N should be the
@@ -1163,8 +1193,14 @@ class ChromaticRealGalaxy(ChromaticSum):
         return obj
 
     def _initialize(self, imgs, bands, xis, PSFs,
-                    SEDs=None, k_interpolant=None, maxk=None, pad_factor=4., area_norm=1.0,
-                    noise_pad_size=0, gsparams=None):
+                    SEDs=None, x_interpolant=None, k_interpolant=None, maxk=None, pad_factor=4.,
+                    area_norm=1.0, noise_pad_size=0, gsparams=None):
+
+        if x_interpolant is None:
+            x_interpolant = SincInterpolant()
+        else:
+            x_interpolant = convert_interpolant(x_interpolant)
+        self._x_interpolant = x_interpolant
 
         if SEDs is None:
             SEDs = self._poly_SEDs(bands)
@@ -1230,7 +1266,7 @@ class ChromaticRealGalaxy(ChromaticSum):
         # the WCS is a simple PixelScale.  We'll also use the same trick that InterpolatedImage
         # uses to improve accuracy, namely, increase the Fourier-space resolution a factor of
         # `pad_factor`.
-        stepk = np.min([2*np.pi/(img.scale*max(img.array.shape))/pad_factor for img in imgs])
+        stepk = min(2*np.pi / (img.scale * max(img.array.shape)) / pad_factor for img in imgs)
         nk = 2*int(np.floor(maxk/stepk))
 
         # Create Fourier-space kimages of effective PSFs
@@ -1250,7 +1286,7 @@ class ChromaticRealGalaxy(ChromaticSum):
             if noise_pad_size != 0:
                 noise_pad = xi
             ii = InterpolatedImage(img, noise_pad_size=noise_pad_size, noise_pad=noise_pad,
-                                   rng=self.rng, pad_factor=pad_factor)
+                                   rng=self.rng, pad_factor=pad_factor, x_interpolant=x_interpolant)
             kimgs[i] = ii.drawKImage(nx=nk, ny=nk, scale=stepk).array
 
         # Setup input noise power spectra
@@ -1321,6 +1357,7 @@ class ChromaticRealGalaxy(ChromaticSum):
                  self.catalog_files == other.catalog_files and
                  self.index == other.index and
                  self.SEDs == other.SEDs and
+                 self._x_interpolant == other._x_interpolant and
                  self._k_interpolant == other._k_interpolant and
                  self._area_norm == other._area_norm and
                  self._gsparams == other._gsparams))
@@ -1328,15 +1365,17 @@ class ChromaticRealGalaxy(ChromaticSum):
 
     def __hash__(self):
         return hash(("galsim.ChromaticRealGalaxy", tuple(self.catalog_files), self.index,
-                     tuple(self.SEDs), self._k_interpolant, self._area_norm, self._gsparams))
+                     tuple(self.SEDs), self._x_interpolant, self._k_interpolant, self._area_norm,
+                     self._gsparams))
 
     def __str__(self):
         return "galsim.ChromaticRealGalaxy(%r, index=%r)"%(self.catalog_files, self.index)
 
     def __repr__(self):
-        return ("galsim.ChromaticRealGalaxy(%r, SEDs=%r, index=%r, k_interpolant=%r, "
-                "area_norm=%r, gsparams=%r)"%(self.catalog_files, self.SEDs, self.index,
-                                              self._k_interpolant, self._area_norm, self._gsparams))
+        return ("galsim.ChromaticRealGalaxy(%r, SEDs=%r, index=%r, x_interpolant=%r, "
+                "k_interpolant=%r, area_norm=%r, gsparams=%r)"%
+                (self.catalog_files, self.SEDs, self.index, self._x_interpolant,
+                 self._k_interpolant, self._area_norm, self._gsparams))
 
 # Put this at the bottom to avoid circular import error.
 from .config import LoggerWrapper
