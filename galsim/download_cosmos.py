@@ -386,7 +386,10 @@ def unpack(do_unpack, target, target_dir, unpack_dir, meta, args, logger):
             if hasattr(tarfile, 'data_filter'):
                 # New feature in py3.12.  If you don't use it, you get a deprecation warning.
                 tar.extractall(path, members, numeric_owner=numeric_owner, filter='data')
-            else:
+            else:  # pragma: no cover
+                # The feature has been back ported to 3.9+, so this fallback should almost
+                # never be necessary anymore. But for people who haven't updated their
+                # Python distro since 2023...  ;-)
                 tar.extractall(path, members, numeric_owner=numeric_owner)
 
         safe_extract(tar, target_dir)

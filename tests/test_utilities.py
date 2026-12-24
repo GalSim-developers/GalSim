@@ -840,43 +840,85 @@ def test_python_LRU_Cache():
     assert cache(0) == f(0)
 
     # Manually manipulate cache so we can check for hit
-    cache.cache[(0,)][3] = 2
+    cache.cache[((0,), ())][3] = 2
     assert cache(0) == 2
 
     # Insert (and check) 1 thru size into cache.  This should bump out the (0,).
     for i in range(1, size+1):
         assert cache(i) == f(i)
-    assert (0,) not in cache.cache
+    assert ((0,), ()) not in cache.cache
 
     # Test non-destructive cache expansion
     newsize = 20
     cache.resize(newsize)
     for i in range(1, size+1):
-        assert (i,) in cache.cache
+        assert ((i,), ()) in cache.cache
         assert cache(i) == f(i)
     assert len(cache.cache) == 20
 
     # Add new items until the (1,) gets bumped
     for i in range(size+1, newsize+2):
         assert cache(i) == f(i)
-    assert (1,) not in cache.cache
+    assert ((1,), ()) not in cache.cache
 
     # "Resize" to same size does nothing.
     cache.resize(newsize)
     assert len(cache.cache) == 20
-    assert (1,) not in cache.cache
+    assert ((1,), ()) not in cache.cache
     for i in range(2, newsize+2):
-        assert (i,) in cache.cache
+        assert ((i,), ()) in cache.cache
 
     # Test mostly non-destructive cache contraction.
     # Already bumped (0,) and (1,), so (2,) should be the first to get bumped
     for i in range(newsize-1, size, -1):
-        assert (newsize - (i - 1),) in cache.cache
+        assert ((newsize - (i - 1),), ()) in cache.cache
         cache.resize(i)
-        assert (newsize - (i - 1),) not in cache.cache
+        assert ((newsize - (i - 1),), ()) not in cache.cache
 
     assert_raises(ValueError, cache.resize, 0)
     assert_raises(ValueError, cache.resize, -20)
+
+
+@timer
+def test_lru_cache_decorator():
+    """Check cache signatures, both decorator forms, and resizing a decorated cache.
+    """
+    # The bare decorator uses the default size and preserves the function name and signature.
+    @galsim.utilities.LRU_Cache
+    def square(x):
+        return x * x
+
+    assert square(3) == 9
+    assert square.maxsize == 1024
+    assert square.__name__ == 'square'
+
+    # The sized decorator removes the least recently used result when it fills up.
+    calls = []
+
+    @galsim.utilities.LRU_Cache(maxsize=2)
+    def double(x):
+        calls.append(x)
+        return 2 * x
+
+    # Check these using kwarg syntax, which also works.
+    for x in [1, 1, 2, 2, 3, 1]:
+        assert double(x=x) == 2 * x
+    assert calls == [1, 2, 3, 1]
+
+    # Growing the cache preserves both existing results and makes room for another.
+    calls.clear()
+    double.resize(3)
+    for x in [4, 3, 1, 4]:
+        assert double(x=x) == 2 * x
+    assert calls == [4]
+
+    # Shrinking the cache evicts the older results and keeps the most recently used one.
+    calls.clear()
+    double.resize(1)
+    assert double(x=4) == 8
+    assert double(x=1) == 2
+    assert double(x=3) == 6
+    assert calls == [1,3]
 
 
 @timer
