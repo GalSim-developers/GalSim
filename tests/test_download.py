@@ -407,21 +407,16 @@ def test_download():
         download(True, response, target, meta, args, logger)
         assert os.path.getsize(target) == 800
 
-    # Close a response without Content-Length and retry before downloading.
-    incomplete = mock.Mock()
-    incomplete.info.return_value = {'Transfer-Encoding': 'chunked'}
-    with mock.patch('galsim.download_cosmos.urlopen', side_effect=[incomplete, fake_urlopen(url)]), \
-         mock.patch('time.sleep') as sleep:
-        response = open_url(url, logger)
-        incomplete.close.assert_called_once_with()
-        sleep.assert_called_once_with(60)
-        assert get_meta(url, response, logger)['Content-Length'] == '728'
-
-    # Give up if Zenodo never supplies the archive size.
-    with mock.patch('galsim.download_cosmos.urlopen', return_value=incomplete), \
-         mock.patch('time.sleep') as sleep:
-        assert_raises(OSError, open_url, url, logger)
-        assert sleep.call_count == 2
+    # Zenodo can send the archive in chunks without specifying its total size.
+    chunked = fake_urlopen(url)
+    chunked.info = lambda: {'Transfer-Encoding': 'chunked'}
+    chunked.n = 3
+    with mock.patch('galsim.download_cosmos.urlopen', return_value=chunked):
+        with open_url(url, logger) as response:
+            headers = get_meta(url, response, logger)
+            download(True, response, target, headers, args, logger)
+    assert os.path.getsize(target) == 240
+    assert not galsim.download_cosmos.check_existing(target, unpack_dir, headers, args, logger)
 
     # Retry at most twice, even if Zenodo keeps rate limiting us.
     with mock.patch('galsim.download_cosmos.urlopen', side_effect=error), \

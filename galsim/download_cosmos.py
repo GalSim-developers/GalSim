@@ -140,29 +140,19 @@ def get_names(args, logger):
     return url, target, target_dir, link_dir, unpack_dir, do_link
 
 def open_url(url, logger):
-    for attempt in range(3):
+    for attempt in range(3):  # pragma: no branch
         try:
             response = urlopen(url, timeout=60)
+            if attempt:
+                logger.warning("Retry succeeded. Zenodo accepted the request.")
+            return response
         except HTTPError as e:
-            if e.code != 429:  # pragma: no cover
+            if e.code != 429 or attempt == 2:
                 raise
             delay = int(e.headers.get('Retry-After', 60))
             e.close()
-            error = e
-        else:
-            size = response.info().get('Content-Length')
-            logger.info("Received response. Content-Length = %s", size)
-            if size is not None:
-                if attempt:
-                    logger.warning("Retry succeeded. Zenodo accepted the request.")
-                return response
-            response.close()
-            delay = 60
-            error = OSError("Missing Content-Length")
-        if attempt == 2:
-            raise error
-        logger.warning("%s. Retrying in %d seconds.", error, delay)
-        time.sleep(delay)
+            logger.warning("%s. Retrying in %d seconds.", e, delay)
+            time.sleep(delay)
 
 def get_meta(url, response, logger):
     logger.info('')
@@ -171,8 +161,9 @@ def get_meta(url, response, logger):
     meta = response.info()
     logger.debug("Meta information about url:\n%s",str(meta))
     file_name = os.path.basename(url)
-    file_size = int(meta.get("Content-Length"))
-    logger.info("Size of %s: %d MBytes" , file_name, file_size/1024**2)
+    if 'Content-Length' in meta:
+        file_size = int(meta['Content-Length'])
+        logger.info("Size of %s: %d MBytes" , file_name, file_size/1024**2)
 
     return meta
 
@@ -183,13 +174,13 @@ def check_existing(target, unpack_dir, meta, args, logger):
     do_download = True
     # If file already exists
     if os.path.isfile(target):
-        file_size = int(meta.get("Content-Length"))
+        file_size = meta.get("Content-Length")
         logger.info("")
         existing_file_size = os.path.getsize(target)
         if args.force:
             logger.info("Target file already exists.  Size = %d MBytes.  Forced re-download.",
                         existing_file_size/1024**2)
-        elif file_size == existing_file_size:
+        elif file_size is None or int(file_size) == existing_file_size:
             if args.quiet:
                 logger.info("Target file already exists.  Not re-downloading.")
                 do_download = False
@@ -298,12 +289,14 @@ def download(do_download, response, target, meta, args, logger):
     # http://stackoverflow.com/questions/22676/how-do-i-download-a-file-over-http-using-python
     # The progress feature in that answer is important here, since downloading such a large file
     # will take a while.
-    file_size = int(meta.get("Content-Length"))
+    file_size = int(meta.get("Content-Length", 0))
     try:
-        with open(target, 'wb') as f:
+        # A chunked download has no expected size to distinguish a partial file on the next run.
+        with open(target + '.part', 'wb') as f:
             file_size_dl = 0
             block_sz = 32 * 1024
             next_dot = 1  # For verbosity==1, the next percentage for writing a dot.
+            next_mb = 100
             while True:
                 buffer = response.read(block_sz)
                 if not buffer:
@@ -313,7 +306,11 @@ def download(do_download, response, target, meta, args, logger):
                 f.write(buffer)
 
                 # Status bar
-                if args.verbosity >= 2:
+                if not file_size:
+                    if args.verbosity and file_size_dl >= next_mb * 1024**2:
+                        print("Downloaded %d MiB" % next_mb, flush=True)
+                        next_mb += 100
+                elif args.verbosity >= 2:
                     status = r"Downloading: %5d / %d MBytes  [%3.2f%%]" % (
                         file_size_dl/1024**2, file_size/1024**2, file_size_dl*100./file_size)
                     status = status + '\b'*len(status)
@@ -325,6 +322,7 @@ def download(do_download, response, target, meta, args, logger):
                         sys.stdout.write(' %d%%\n' % next_dot)
                     sys.stdout.flush()
                     next_dot += 1
+        os.replace(target + '.part', target)
         logger.info("Download complete.")
         logger.info("")
     except OSError as e:
