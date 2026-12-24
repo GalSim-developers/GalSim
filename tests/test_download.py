@@ -427,9 +427,14 @@ def test_download():
         assert sleep.call_count == 2
 
     # The other verbosity levels also download the file.
+    # With 20 equal reads, only every other read reaches a 10% progress threshold.
+    meta['Content-Length'] = str(20 * 80)
     for verbosity in [1, 3, 0]:
         args.verbosity = verbosity
-        download(True, fake_urlopen(url), target, meta, args, logger)
+        response = fake_urlopen(url)
+        response.n = 20
+        download(True, response, target, meta, args, logger)
+        assert os.path.getsize(target) == 20 * 80
 
     # Skipping the download leaves the response unread.
     with fake_urlopen(url) as response:
