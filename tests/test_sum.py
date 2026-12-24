@@ -18,6 +18,7 @@
 
 import numpy as np
 import os
+import math
 
 import galsim
 from galsim_test_helpers import *
@@ -182,9 +183,17 @@ def test_shoot_signed_flux():
     compensated_psf = galsim.InterpolatedImage(image * 2) + galsim.InterpolatedImage(image * -1)
     expected_flux = image.array.sum()
     np.testing.assert_allclose(compensated_psf.flux, expected_flux)
+    # Each photon contributes either +absolute_flux or -absolute_flux before division by
+    # the photon count. The net flux is the mean of these contributions, so its variance
+    # is the variance of one contribution divided by the photon count.
+    absolute_flux = compensated_psf.positive_flux + compensated_psf.negative_flux
+    flux_variance = absolute_flux**2 - expected_flux**2
+    flux_rtol = 0.02
+    target_sigma = flux_rtol * expected_flux / 2
+    n_photons = math.ceil(flux_variance / target_sigma**2)
     photons = compensated_psf.shoot(n_photons, rng)
     assert np.any(photons.flux < 0)
-    np.testing.assert_allclose(photons.getTotalFlux(), expected_flux, rtol=0.02)
+    np.testing.assert_allclose(photons.getTotalFlux(), expected_flux, rtol=flux_rtol)
 
 
 @timer
