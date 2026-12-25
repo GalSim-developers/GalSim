@@ -482,8 +482,10 @@ class ChromaticObject:
 
         # The dict __getitem__ function acts like a function of wavelength returning profiles,
         # which is what the integrator needs.
+        # We only draw each sample once, so there is no need to retain any temporary memory
+        # allocations made when drawing. Particularly the Fourier image made by InterpolatedImage.
         effective_prof_image = integrator(profile_dict.__getitem__, bandpass, image,
-                                          {'method': 'no_pixel'})
+                                          {'method': 'no_pixel', 'low_mem': True})
 
         # Use the calculated stepk, maxk directly here.
         return InterpolatedImage(effective_prof_image, gsparams=gsparams,
