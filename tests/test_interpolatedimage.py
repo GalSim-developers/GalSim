@@ -1426,6 +1426,17 @@ def test_stepk_maxk():
 
 
 @timer
+def test_low_mem():
+    """Check low_mem option when drawing InterpolatedImage.
+    """
+    # The maxk calculation needs _sbp, but releases it immediately.
+    image = galsim.Gaussian(sigma=0.5).drawImage(nx=32, ny=32, scale=0.2)
+    obj = galsim.InterpolatedImage(image)
+    assert '_sbii' not in obj.__dict__
+    assert '_sbp' not in obj.__dict__
+
+
+@timer
 def test_kroundtrip(ref):
     """ Test that GSObjects `a` and `b` are the same when b = InterpolatedKImage(a.drawKImage)
     """
