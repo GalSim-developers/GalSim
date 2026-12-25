@@ -98,6 +98,27 @@ def test_knots_defaults():
 
 
 @timer
+def test_low_mem():
+    """Check that low-memory drawing releases the C++ profile of RandomKnots.
+    """
+    # Redrawing the same realization produces identical pixels after releasing _sbp.
+    obj = galsim.RandomKnots(100, half_light_radius=0.5, rng=galsim.BaseDeviate(1234))
+    expected = obj.drawKImage(nx=16, ny=16, scale=1.)
+    stepk = obj.stepk
+    maxk = obj.maxk
+    assert '_sbp' in obj.__dict__
+    for _ in range(2):
+        actual = obj.drawKImage(image=expected.copy(), low_mem=True)
+        np.testing.assert_array_equal(actual.array, expected.array)
+        assert '_sbp' not in obj.__dict__
+
+    # Accessing stepk or maxk does not recreate _sbp.
+    assert obj.stepk == stepk
+    assert obj.maxk == maxk
+    assert '_sbp' not in obj.__dict__
+
+
+@timer
 def test_knots_valid_inputs():
     """
     Create a random walk galaxy and test that the getters work for
