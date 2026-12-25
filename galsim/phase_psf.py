@@ -1321,6 +1321,9 @@ class PhaseScreenPSF(GSObject):
                 pad_factor=self._ii_pad_factor,
                 use_true_center=False, gsparams=self._gsparams)
 
+        # Share the PSF pixels with the padded InterpolatedImage, keeping the original bounds.
+        self._img = _Image(ii.image.array, self._img.bounds, self._img.wcs)
+
         if not self._suppress_warning:
             specified_stepk = 2*np.pi/(self._img.array.shape[0]*self.scale)
             observed_stepk = ii.stepk
