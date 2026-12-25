@@ -115,7 +115,7 @@ def main(argv):
     # diameter and (since we didn't use any keyword arguments to modify this) using the typical
     # exposure time for Roman images.  By default, this routine truncates the parts of the
     # bandpasses that are near 0 at the edges, and thins them by the default amount.
-    roman_filters = roman.getBandpasses(AB_zeropoint=True)
+    roman_filters = roman.getBandpasses(AB_zeropoint=True, SCA=use_SCA)
     logger.debug('Read in Roman imaging filters.')
 
     # Get the names of the ones we will use here.
@@ -124,7 +124,7 @@ def main(argv):
 
     # We'll use this one for our flux normalization of stars, so we'll need this regardless of
     # which bandpass we are simulating.
-    y_bandpass = roman_filters['Y106']
+    y_bandpass = roman.getBandpass('Y106')
 
     # Note: This example uses both the I<23.5 and I<25.2 COSMOS catalogs to try to better span
     #       a range from bigger, bright galaxies to fainter ones.  We also dilate and magnify
@@ -231,11 +231,11 @@ def main(argv):
         # First we get the amount of zodaical light for a position corresponding to the center of
         # this SCA.  The results are provided in units of e-/arcsec^2, using the default Roman
         # exposure time since we did not explicitly specify one.  Then we multiply this by a factor
-        # >1 to account for the amount of stray light that is expected.  If we do not provide a date
-        # for the observation, then it will assume that it's the vernal equinox (sun at (0,0) in
-        # ecliptic coordinates) in 2025.
+        # >1 to account for the amount of stray light that is expected. If we do not provide a date
+        # for the observation, it assumes the target is 90 degrees ahead of the Sun in ecliptic
+        # longitude.
         SCA_cent_pos = wcs.toWorld(sky_image.true_center)
-        sky_level = roman.getSkyLevel(bandpass, world_pos=SCA_cent_pos)
+        sky_level = roman.getSkyLevel(bandpass, world_pos=SCA_cent_pos, date=date)
         sky_level *= (1.0 + roman.stray_light_fraction)
 
         # Note that makeSkyImage() takes a bit of time. If you do not care about the variable pixel
@@ -425,7 +425,7 @@ def main(argv):
         # capacitance effect is modeled as a linear effect that is described as a convolution of a
         # 3x3 kernel with the image.  The Roman IPC routine knows about the kernel already, so the
         # user does not have to supply it.
-        roman.applyIPC(full_image)
+        roman.applyIPC(full_image, SCA=use_SCA)
         logger.debug('Applied interpixel capacitance to {0}-band image'.format(filter_name))
 
         # 5) Adding read noise:

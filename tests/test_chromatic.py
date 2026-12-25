@@ -2219,6 +2219,40 @@ def test_ChromaticOpticalPSF(run_slow):
                                       pupil_plane_im=pupil_plane_im)
     check_pickle(psf2)
 
+    # Evaluating at the fiducial wavelength uses the supplied pupil image.
+    expected = galsim.OpticalPSF(lam=lam, diam=diam, aper=psf2._aper,
+                                 aberrations=psf2.aberrations, interpolant='lanczos15')
+    first = psf2.evaluateAtWavelength(lam)
+    assert first == expected
+
+    # Reuse stepk and maxk calculated at the first wavelength, scaling inversely with wavelength.
+    wave = 750.
+    second = psf2.evaluateAtWavelength(wave)
+    np.testing.assert_allclose(second.stepk, first.stepk*lam/wave)
+    np.testing.assert_allclose(second.maxk, first.maxk*lam/wave)
+
+    # Changing GSParams recalculates stepk and maxk.
+    gsparams = galsim.GSParams(folding_threshold=0.002, maxk_threshold=0.002)
+    updated = psf2.withGSParams(gsparams).evaluateAtWavelength(wave)
+    expected = galsim.OpticalPSF(lam=wave, diam=diam, aper=psf2._aper,
+                                 aberrations=psf2.aberrations*lam/wave, gsparams=gsparams,
+                                 interpolant='lanczos15')
+    np.testing.assert_allclose(updated.stepk, expected.stepk)
+    np.testing.assert_allclose(updated.maxk, expected.maxk)
+
+    # Forced stepk and maxk remain fixed at all wavelengths, including after changing GSParams.
+    forced = galsim.ChromaticOpticalPSF(lam=lam, diam=diam, aper=psf2._aper,
+                                        aberrations=psf2.aberrations, interpolant='lanczos15',
+                                        fft_sign='-', geometric_shooting=True,
+                                        _force_stepk=first.stepk, _force_maxk=first.maxk)
+    assert forced != psf2
+    check_pickle(forced)
+    for obj in (forced, forced.withGSParams(gsparams)):
+        for wave in (lam, 750.):
+            mono = obj.evaluateAtWavelength(wave)
+            np.testing.assert_allclose(mono.stepk, first.stepk)
+            np.testing.assert_allclose(mono.maxk, first.maxk)
+
     # And some invalid options.
     with assert_raises(galsim.GalSimIncompatibleValuesError):
         galsim.ChromaticOpticalPSF(lam=lam, diam=diam, aberrations=aberrations, lam_over_diam=0.02)
@@ -2537,7 +2571,8 @@ def test_phot(run_slow):
 
         assert hasattr(im5, 'photons')
         assert len(im5.photons) == flux
-        assert np.allclose(np.sum(im5.photons.flux), calc_flux, rtol=1.e-3)
+        # 2e-3 is about 2 sigma
+        np.testing.assert_allclose(np.sum(im5.photons.flux), calc_flux, rtol=2.e-3)
 
         # Check that n_photons=1 doesn't do something bad, like produce NaNs.
         (obj/flux).drawImage(bandpass, image=im5, method='phot', rng=rng, n_photons=1,
