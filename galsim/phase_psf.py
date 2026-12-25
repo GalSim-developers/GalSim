@@ -1596,8 +1596,8 @@ class PhaseScreenPSF(GSObject):
             self.second_kick._shoot(p2, rng)
             photons.convolve(p2, rng)
 
-    def _drawKImage(self, image, jac=None):
-        self._ii._drawKImage(image, jac)
+    def _drawKImage(self, image, jac=None, low_mem=False):
+        self._ii._drawKImage(image, jac, low_mem=low_mem)
 
     @property
     def img(self):
@@ -2059,8 +2059,8 @@ class OpticalPSF(GSObject):
     def _shoot(self, photons, rng):
         self._psf._shoot(photons, rng)
 
-    def _drawKImage(self, image, jac=None):
-        self._psf._drawKImage(image, jac)
+    def _drawKImage(self, image, jac=None, low_mem=False):
+        self._psf._drawKImage(image, jac, low_mem=low_mem)
 
     @doc_inherit
     def withFlux(self, flux):

@@ -417,12 +417,12 @@ class Convolution(GSObject):
             obj._shoot(p1, rng)
             photons.convolve(p1, rng)
 
-    def _drawKImage(self, image, jac=None):
-        self.obj_list[0]._drawKImage(image, jac)
+    def _drawKImage(self, image, jac=None, low_mem=False):
+        self.obj_list[0]._drawKImage(image, jac, low_mem=low_mem)
         if len(self.obj_list) > 1:
             im1 = image.copy()
             for obj in self.obj_list[1:]:
-                obj._drawKImage(im1, jac)
+                obj._drawKImage(im1, jac, low_mem=low_mem)
                 image *= im1
 
     def __getstate__(self):
@@ -599,8 +599,8 @@ class Deconvolution(GSObject):
         else:
             return 1./kval
 
-    def _drawKImage(self, image, jac=None):
-        self.orig_obj._drawKImage(image, jac)
+    def _drawKImage(self, image, jac=None, low_mem=False):
+        self.orig_obj._drawKImage(image, jac, low_mem=low_mem)
         do_inverse = np.abs(image.array) > self._min_acc_kvalue
         image.array[do_inverse] = 1./image.array[do_inverse]
         image.array[~do_inverse] = self._inv_min_acc_kvalue

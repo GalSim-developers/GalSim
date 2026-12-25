@@ -589,9 +589,9 @@ class Transformation(GSObject):
         photons.y += self._dy
         photons.scaleFlux(self._flux_scaling)
 
-    def _drawKImage(self, image, jac=None):
+    def _drawKImage(self, image, jac=None, low_mem=False):
         jac1 = self._jac if jac is None else jac if self._jac is None else jac.dot(self._jac)
-        self._original._drawKImage(image, jac1)
+        self._original._drawKImage(image, jac1, low_mem=low_mem)
 
         if self._has_offset:
             _jac = 0 if jac is None else jac.__array_interface__['data'][0]

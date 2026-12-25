@@ -812,6 +812,28 @@ def test_stepk_maxk_iipad():
 
 
 @timer
+def test_low_mem():
+    """Check optical PSF memory use during initialization and low-memory drawing.
+    """
+    # Low-memory draws release the cached Fourier image without changing the result.
+    im = psf.drawImage(nx=16, ny=16, scale=0.2)
+    assert '_sbii' in ii.__dict__
+    np.testing.assert_array_equal(psf.drawImage(im.copy(), low_mem=True).array, im.array)
+    assert '_sbii' not in ii.__dict__
+    assert '_sbp' not in ii.__dict__
+
+    # The option propagates through sums, transformations, and convolutions in Fourier space.
+    psf2 = galsim.OpticalPSF(lam=500., diam=4., defocus=0.1)
+    combo = galsim.Convolve(galsim.Add(psf.rotate(30*galsim.degrees), psf2),
+                            galsim.Gaussian(sigma=0.1))
+    kimage = combo.drawKImage(nx=24, ny=24, scale=1.)
+    np.testing.assert_array_equal(combo.drawKImage(image=kimage.copy(), low_mem=True).array,
+                                  kimage.array)
+    assert '_sbii' not in ii.__dict__
+    assert '_sbii' not in psf2._psf._real_ii.__dict__
+
+
+@timer
 def test_ne():
     # Use some very forgiving settings to speed up this test.  We're not actually going to draw
     # any images (other than internally the PSF), so should be okay.

@@ -338,12 +338,12 @@ class Sum(GSObject):
             temp.flux = fluxPerPhoton
             photons._copyFrom(temp, use, slice(None))
 
-    def _drawKImage(self, image, jac=None):
-        self.obj_list[0]._drawKImage(image, jac)
+    def _drawKImage(self, image, jac=None, low_mem=False):
+        self.obj_list[0]._drawKImage(image, jac, low_mem=low_mem)
         if len(self.obj_list) > 1:
             im1 = image.copy()
             for obj in self.obj_list[1:]:
-                obj._drawKImage(im1, jac)
+                obj._drawKImage(im1, jac, low_mem=low_mem)
                 image += im1
 
     def __getstate__(self):
