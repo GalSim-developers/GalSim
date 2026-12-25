@@ -663,6 +663,16 @@ def test_roman_psfs(run_slow):
         im_achrom.array, im_achrom2.array, decimal=8,
         err_msg='Two PSFs at a given wavelength specified in different ways disagree.')
 
+    # getPSF passes forced stepk and maxk through to the optical PSF.
+    stepk = 0.4
+    maxk = 90.
+    options = dict(pupil_bin=8, _force_stepk=stepk, _force_maxk=maxk)
+    chromatic = galsim.roman.getPSF(use_sca, 'Z087', **options)
+    achromatic = galsim.roman.getPSF(use_sca, 'Z087', wavelength=use_lam, **options)
+    for psf in (achromatic, chromatic.evaluateAtWavelength(use_lam)):
+        np.testing.assert_allclose(psf.stepk, stepk)
+        np.testing.assert_allclose(psf.maxk, maxk)
+
     # Make a very limited check that interpolation works: just 2 wavelengths, 1 SCA.
     # use the blue and red limits for Z087:
     blue_limit = all_bp['Z087'].blue_limit

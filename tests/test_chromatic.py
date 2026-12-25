@@ -2222,7 +2222,36 @@ def test_ChromaticOpticalPSF(run_slow):
     # Evaluating at the fiducial wavelength uses the supplied pupil image.
     expected = galsim.OpticalPSF(lam=lam, diam=diam, aper=psf2._aper,
                                  aberrations=psf2.aberrations, interpolant='lanczos15')
-    assert psf2.evaluateAtWavelength(lam) == expected
+    first = psf2.evaluateAtWavelength(lam)
+    assert first == expected
+
+    # Reuse stepk and maxk calculated at the first wavelength, scaling inversely with wavelength.
+    wave = 750.
+    second = psf2.evaluateAtWavelength(wave)
+    np.testing.assert_allclose(second.stepk, first.stepk*lam/wave)
+    np.testing.assert_allclose(second.maxk, first.maxk*lam/wave)
+
+    # Changing GSParams recalculates stepk and maxk.
+    gsparams = galsim.GSParams(folding_threshold=0.002, maxk_threshold=0.002)
+    updated = psf2.withGSParams(gsparams).evaluateAtWavelength(wave)
+    expected = galsim.OpticalPSF(lam=wave, diam=diam, aper=psf2._aper,
+                                 aberrations=psf2.aberrations*lam/wave, gsparams=gsparams,
+                                 interpolant='lanczos15')
+    np.testing.assert_allclose(updated.stepk, expected.stepk)
+    np.testing.assert_allclose(updated.maxk, expected.maxk)
+
+    # Forced stepk and maxk remain fixed at all wavelengths, including after changing GSParams.
+    forced = galsim.ChromaticOpticalPSF(lam=lam, diam=diam, aper=psf2._aper,
+                                        aberrations=psf2.aberrations, interpolant='lanczos15',
+                                        fft_sign='-', geometric_shooting=True,
+                                        _force_stepk=first.stepk, _force_maxk=first.maxk)
+    assert forced != psf2
+    check_pickle(forced)
+    for obj in (forced, forced.withGSParams(gsparams)):
+        for wave in (lam, 750.):
+            mono = obj.evaluateAtWavelength(wave)
+            np.testing.assert_allclose(mono.stepk, first.stepk)
+            np.testing.assert_allclose(mono.maxk, first.maxk)
 
     # And some invalid options.
     with assert_raises(galsim.GalSimIncompatibleValuesError):

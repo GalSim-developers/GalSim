@@ -3651,6 +3651,8 @@ class ChromaticOpticalPSF(ChromaticObject):
                         optics and then shoot from the derived InterpolatedImage. [default: False]
         interpolant:    Interpolant instance or string specifying the real-space reconstruction
                         of the sampled PSF image, as for `OpticalPSF`. [default: None]
+        _force_stepk:   If positive, use this stepk at all wavelengths. [default: 0.]
+        _force_maxk:    If positive, use this maxk at all wavelengths. [default: 0.]
         **kwargs:       Any other keyword arguments to be passed to OpticalPSF, for example,
                         related to struts, obscuration, oversampling, etc.  See OpticalPSF
                         docstring for a complete list of options.
@@ -3660,7 +3662,8 @@ class ChromaticOpticalPSF(ChromaticObject):
     _single_params = [ {'diam' : float, 'lam_over_diam' : float} ]
 
     def __init__(self, lam, diam=None, lam_over_diam=None, aberrations=None,
-                 scale_unit=None, gsparams=None, interpolant=None, **kwargs):
+                 scale_unit=None, gsparams=None, interpolant=None,
+                 _force_stepk=0., _force_maxk=0., **kwargs):
         # First, take the basic info.
         if scale_unit is None:
             scale_unit = arcsec
@@ -3725,6 +3728,8 @@ class ChromaticOpticalPSF(ChromaticObject):
         # This will be the stepk and maxk values at self.lam.  But wait until the first time
         # we call evaluateAtWavelength to compute them.
         self._stepk = self._maxk = None
+        self._force_stepk = _force_stepk
+        self._force_maxk = _force_maxk
 
         # Define the necessary attributes for this ChromaticObject.
         self.separable = False
@@ -3743,9 +3748,11 @@ class ChromaticOpticalPSF(ChromaticObject):
 
     @doc_inherit
     def withGSParams(self, gsparams=None, **kwargs):
+        gsparams = GSParams.check(gsparams, self.gsparams, **kwargs)
         if gsparams == self.gsparams: return self
         ret = copy.copy(self)
-        ret._gsparams = GSParams.check(gsparams, self.gsparams, **kwargs)
+        ret._gsparams = gsparams
+        ret._stepk = ret._maxk = None
         return ret
 
     def __eq__(self, other):
@@ -3759,6 +3766,8 @@ class ChromaticOpticalPSF(ChromaticObject):
                  self.fft_sign == other.fft_sign and
                  self.geometric_shooting == other.geometric_shooting and
                  self.interpolant == other.interpolant and
+                 self._force_stepk == other._force_stepk and
+                 self._force_maxk == other._force_maxk and
                  self._aper == other._aper and
                  self._kwargs == other._kwargs))
 
@@ -3766,7 +3775,7 @@ class ChromaticOpticalPSF(ChromaticObject):
         return hash(("galsim.ChromaticOpticalPSF", self.lam, self.lam_over_diam,
                      tuple(self.aberrations), self.scale_unit, self.gsparams,
                      self.fft_sign, self.geometric_shooting, self.interpolant, self._aper,
-                     frozenset(self._kwargs.items())))
+                     self._force_stepk, self._force_maxk, frozenset(self._kwargs.items())))
 
     def __repr__(self):
         s = 'galsim.ChromaticOpticalPSF(lam=%r, lam_over_diam=%r, aberrations=%r'%(
@@ -3779,6 +3788,10 @@ class ChromaticOpticalPSF(ChromaticObject):
             s += ', geometric_shooting=True'
         if self.interpolant is not None:
             s += ', interpolant=%r'%self.interpolant
+        if self._force_stepk != 0.:
+            s += ', _force_stepk=%r'%self._force_stepk
+        if self._force_maxk != 0.:
+            s += ', _force_maxk=%r'%self._force_maxk
         if self._aper is not None:
             s += ', aper=%r'%self._aper
         else:
@@ -3792,6 +3805,11 @@ class ChromaticOpticalPSF(ChromaticObject):
         return 'galsim.ChromaticOpticalPSF(lam=%s, lam_over_diam=%s, aberrations=%s)'%(
                 self.lam, self.lam_over_diam, self.aberrations.tolist())
 
+    def _get_aberrations(self, wave):
+        # The aberrations were in units of wavelength for the fiducial wavelength, so we have to
+        # convert to units of waves for *this* wavelength.
+        return self.aberrations * (self.lam / wave)
+
     def evaluateAtWavelength(self, wave):
         """
         Method to directly instantiate a monochromatic instance of this object.
@@ -3799,6 +3817,7 @@ class ChromaticOpticalPSF(ChromaticObject):
         Parameters:
              wave:  Wavelength in nanometers.
         """
+        aberrations = self._get_aberrations(wave)
         if self._aper is not None:
             # If aperture is not wavelength-dependent (i.e. given as an image) then we can use
             # the same aperture for each wavelength and save making gratuitous copies of a
@@ -3814,27 +3833,25 @@ class ChromaticOpticalPSF(ChromaticObject):
             aper = Aperture(diam=self.diam, lam=wave, gsparams=self._gsparams,
                             oversampling=oversampling, pad_factor=pad_factor, **self._kwargs)
 
-        # The aberrations were in units of wavelength for the fiducial wavelength, so we have to
-        # convert to units of waves for *this* wavelength.
         wave_factor = self.lam / wave
 
         # stepk and maxk also scale basically with this ratio, and they are fairly slow to
         # calculate, so once we've done this once, store the results and just rescale all future
-        # versions with this factor.
-        if self._stepk is not None:
-            return OpticalPSF(
-                    lam=wave, diam=self.diam,
-                    aberrations=self.aberrations*wave_factor, scale_unit=self.scale_unit,
-                    _force_stepk=self._stepk*wave_factor, _force_maxk=self._maxk*wave_factor,
-                    gsparams=self.gsparams, aper=aper, interpolant=self.interpolant)
-        else:
-            ret = OpticalPSF(
-                    lam=wave, diam=self.diam,
-                    aberrations=self.aberrations*wave_factor, scale_unit=self.scale_unit,
-                    gsparams=self.gsparams, aper=aper, interpolant=self.interpolant)
+        # versions with this factor. Explicitly forced values are fixed at all wavelengths.
+        stepk = self._force_stepk
+        maxk = self._force_maxk
+        if stepk <= 0 and self._stepk is not None:
+            stepk = self._stepk * wave_factor
+        if maxk <= 0 and self._maxk is not None:
+            maxk = self._maxk * wave_factor
+        ret = OpticalPSF(lam=wave, diam=self.diam, aberrations=aberrations,
+                         scale_unit=self.scale_unit, gsparams=self.gsparams, aper=aper,
+                         interpolant=self.interpolant, _force_stepk=stepk, _force_maxk=maxk)
+        if stepk <= 0:
             self._stepk = ret.stepk / wave_factor
+        if maxk <= 0:
             self._maxk = ret.maxk / wave_factor
-            return ret
+        return ret
 
     def _shoot(self, photons, rng):
         if self.geometric_shooting:
