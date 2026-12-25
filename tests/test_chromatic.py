@@ -2226,7 +2226,7 @@ def test_ChromaticOpticalPSF(run_slow):
     assert '_sbii' in mono._psf._real_ii.__dict__
     np.testing.assert_array_equal(chrom.drawKImage(bandpass, image=kimage.copy(), low_mem=True).array,
                                   kimage.array)
-    assert '_sbii' not in mono._psf._real_ii.__dict__
+    assert '_psf' not in mono.__dict__
 
     # Low-memory drawing also works through a non-separable chromatic convolution.
     small_bp = galsim.Bandpass(galsim.LookupTable([550., 600., 650.], [1., 1., 1.]), 'nm')

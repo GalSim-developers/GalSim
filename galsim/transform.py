@@ -570,7 +570,7 @@ class Transformation(GSObject):
 
     def _drawReal(self, image, jac=None, offset=(0.,0.), flux_scaling=1., low_mem=False):
         if low_mem:
-            super()._clear_sbprofile()
+            super()._free_mem()
         dx, dy = offset
         if self._has_offset:
             if jac is not None:
@@ -593,7 +593,7 @@ class Transformation(GSObject):
 
     def _drawKImage(self, image, jac=None, low_mem=False):
         if low_mem:
-            super()._clear_sbprofile()
+            super()._free_mem()
         jac1 = self._jac if jac is None else jac if self._jac is None else jac.dot(self._jac)
         self._original._drawKImage(image, jac1, low_mem=low_mem)
 
@@ -604,9 +604,9 @@ class Transformation(GSObject):
         elif abs(self._flux_scaling-1.) > self._gsparams.kvalue_accuracy:
             image *= self._flux_scaling
 
-    def _clear_sbprofile(self):
-        super()._clear_sbprofile()
-        self._original._clear_sbprofile()
+    def _free_mem(self):
+        super()._free_mem()
+        self._original._free_mem()
 
 
 def _Transform(obj, jac=None, offset=(0.,0.), flux_ratio=1.):

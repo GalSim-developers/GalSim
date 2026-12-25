@@ -303,7 +303,7 @@ class Sum(GSObject):
 
     def _drawReal(self, image, jac=None, offset=(0.,0.), flux_scaling=1., low_mem=False):
         if low_mem:
-            super()._clear_sbprofile()
+            super()._free_mem()
         self.obj_list[0]._drawReal(image, jac, offset, flux_scaling, low_mem=low_mem)
         if len(self.obj_list) > 1:
             im1 = image.copy()
@@ -342,7 +342,7 @@ class Sum(GSObject):
 
     def _drawKImage(self, image, jac=None, low_mem=False):
         if low_mem:
-            super()._clear_sbprofile()
+            super()._free_mem()
         self.obj_list[0]._drawKImage(image, jac, low_mem=low_mem)
         if len(self.obj_list) > 1:
             im1 = image.copy()
@@ -350,10 +350,10 @@ class Sum(GSObject):
                 obj._drawKImage(im1, jac, low_mem=low_mem)
                 image += im1
 
-    def _clear_sbprofile(self):
-        super()._clear_sbprofile()
+    def _free_mem(self):
+        super()._free_mem()
         for obj in self.obj_list:
-            obj._clear_sbprofile()
+            obj._free_mem()
 
     def __getstate__(self):
         d = self.__dict__.copy()

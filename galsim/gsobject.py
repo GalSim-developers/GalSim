@@ -1907,7 +1907,7 @@ class GSObject:
         """
         raise NotImplementedError("%s does not implement drawReal"%self.__class__.__name__)
 
-    def _clear_sbprofile(self):
+    def _free_mem(self):
         self.__dict__.pop('_sbp', None)
 
     def getGoodImageSize(self, pixel_scale):

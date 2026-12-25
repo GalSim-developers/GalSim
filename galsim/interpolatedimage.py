@@ -629,13 +629,13 @@ class InterpolatedImage(GSObject):
                 # If not a bool, then value is max_maxk
                 self._sbii.calculateMaxK(float(calculate_maxk))
             maxk = self._sbii.maxK() / max_scale
-            self._clear_sbprofile()  # We'll need to remake it, since maxk changed.
+            self._free_mem()  # We'll need to remake it, since maxk changed.
             return maxk
         else:
             return self._x_interpolant.krange / max_scale
 
-    def _clear_sbprofile(self):
-        super()._clear_sbprofile()
+    def _free_mem(self):
+        super()._free_mem()
         self.__dict__.pop('_sbii', None)
 
     def __eq__(self, other):
@@ -741,13 +741,13 @@ class InterpolatedImage(GSObject):
         _jac = 0 if jac is None else jac.__array_interface__['data'][0]
         self._sbp.draw(image._image, image.scale, _jac, dx, dy, flux_scaling)
         if low_mem:
-            self._clear_sbprofile()
+            self._free_mem()
 
     def _drawKImage(self, image, jac=None, low_mem=False):
         _jac = 0 if jac is None else jac.__array_interface__['data'][0]
         self._sbp.drawK(image._image, image.scale, _jac)
         if low_mem:
-            self._clear_sbprofile()
+            self._free_mem()
 
 
 def _InterpolatedImage(image, x_interpolant=Quintic(), k_interpolant=Quintic(),
