@@ -196,6 +196,6 @@ class FourierSqrtProfile(GSObject):
     def _kValue(self, pos):
         return np.sqrt(self.orig_obj._kValue(pos))
 
-    def _drawKImage(self, image, jac=None):
-        self.orig_obj._drawKImage(image, jac)
+    def _drawKImage(self, image, jac=None, low_mem=False):
+        self.orig_obj._drawKImage(image, jac, low_mem=low_mem)
         image.array[:,:] = np.sqrt(image.array)

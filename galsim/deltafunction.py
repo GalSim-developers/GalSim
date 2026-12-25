@@ -94,7 +94,7 @@ class DeltaFunction(GSObject):
         photons.y = 0.
         photons.flux = flux_per_photon
 
-    def _drawKImage(self, image, jac=None):
+    def _drawKImage(self, image, jac=None, low_mem=False):
         image.array[:,:] = self.flux
 
     @doc_inherit

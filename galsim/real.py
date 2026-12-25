@@ -448,8 +448,8 @@ class RealGalaxy(GSObject):
     def _kValue(self, kpos):
         return self._conv._kValue(kpos)
 
-    def _drawKImage(self, image, jac=None):
-        self._conv._drawKImage(image, jac)
+    def _drawKImage(self, image, jac=None, low_mem=False):
+        self._conv._drawKImage(image, jac, low_mem=low_mem)
 
 
 class RealGalaxyCatalog:
