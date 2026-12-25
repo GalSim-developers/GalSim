@@ -1476,6 +1476,28 @@ def test_low_mem():
     assert '_sbii' not in obj.__dict__
     assert '_sbp' not in obj.__dict__
 
+    # Real-space drawing also releases _sbp.
+    expected = obj.drawImage(nx=32, ny=32, scale=0.2, method='no_pixel')
+    assert '_sbp' in obj.__dict__
+    actual = obj.drawImage(image=expected.copy(), method='no_pixel', low_mem=True)
+    np.testing.assert_array_equal(actual.array, expected.array)
+    assert '_sbii' not in obj.__dict__
+    assert '_sbp' not in obj.__dict__
+
+    # Real-space convolution builds C++ wrappers around its components. All of these
+    # references need to be released to free the memory in the InterpolatedImage.
+    transformed = obj.shear(g1=0.1)
+    summed = transformed + galsim.Gaussian(sigma=0.3)
+    conv = galsim.Convolve(summed, galsim.Pixel(scale=0.2), real_space=True)
+    expected = conv.drawImage(nx=12, ny=12, scale=0.2, method='no_pixel')
+    for component in (conv, summed, transformed, obj):
+        assert '_sbp' in component.__dict__
+    actual = conv.drawImage(image=expected.copy(), method='no_pixel', low_mem=True)
+    np.testing.assert_array_equal(actual.array, expected.array)
+    for component in (conv, summed, transformed, obj):
+        assert '_sbp' not in component.__dict__
+    assert '_sbii' not in obj.__dict__
+
 
 @timer
 def test_kroundtrip(ref):

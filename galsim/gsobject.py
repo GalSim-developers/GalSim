@@ -1817,7 +1817,7 @@ class GSObject:
                 add = add_to_image
 
             if prof.is_analytic_x:
-                added_photons = prof.drawReal(draw_image, add)
+                added_photons = prof.drawReal(draw_image, add, low_mem=low_mem)
             else:
                 added_photons = prof.drawFFT(draw_image, add, low_mem=low_mem)
 
@@ -1852,7 +1852,7 @@ class GSObject:
 
         return image
 
-    def drawReal(self, image, add_to_image=False):
+    def drawReal(self, image, add_to_image=False, low_mem=False):
         """
         Draw this profile into an `Image` by direct evaluation at the location of each pixel.
 
@@ -1874,6 +1874,7 @@ class GSObject:
             image:          The `Image` onto which to place the flux. [required]
             add_to_image:   Whether to add flux to the existing image rather than clear out
                             anything in the image before drawing. [default: False]
+            low_mem:        Release intermediate drawing data after use. [default: False]
 
         Returns:
             The total flux drawn inside the image bounds.
@@ -1882,7 +1883,7 @@ class GSObject:
             raise GalSimValueError("drawReal requires an image with a PixelScale wcs", image)
 
         if image.dtype in (np.float64, np.float32) and not add_to_image and image.iscontiguous:
-            self._drawReal(image)
+            self._drawReal(image, low_mem=low_mem)
             return image.array.sum(dtype=float)
         else:
             # Need a temporary
@@ -1890,14 +1891,14 @@ class GSObject:
                 im1 = ImageD(bounds=image.bounds, scale=image.scale)
             else:
                 im1 = ImageF(bounds=image.bounds, scale=image.scale)
-            self._drawReal(im1)
+            self._drawReal(im1, low_mem=low_mem)
             if add_to_image:
                 image += im1
             else:
                 image._copyFrom(im1)
             return im1.array.sum(dtype=float)
 
-    def _drawReal(self, image, jac=None, offset=(0.,0.), flux_scaling=1.):
+    def _drawReal(self, image, jac=None, offset=(0.,0.), flux_scaling=1., low_mem=False):
         """A version of `drawReal` without the sanity checks or some options.
 
         This is nearly equivalent to the regular ``drawReal(image, add_to_image=False)``, but
@@ -1905,6 +1906,9 @@ class GSObject:
         (``image.iscontiguous`` must be True).
         """
         raise NotImplementedError("%s does not implement drawReal"%self.__class__.__name__)
+
+    def _clear_sbprofile(self):
+        self.__dict__.pop('_sbp', None)
 
     def getGoodImageSize(self, pixel_scale):
         """Return a good size to use for drawing this profile.

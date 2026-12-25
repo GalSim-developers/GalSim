@@ -166,7 +166,7 @@ class Gaussian(GSObject):
         ksq = (kpos.x**2 + kpos.y**2) * self._sigsq
         return self._flux * math.exp(-0.5 * ksq)
 
-    def _drawReal(self, image, jac=None, offset=(0.,0.), flux_scaling=1.):
+    def _drawReal(self, image, jac=None, offset=(0.,0.), flux_scaling=1., low_mem=False):
         _jac = 0 if jac is None else jac.__array_interface__['data'][0]
         dx,dy = offset
         self._sbp.draw(image._image, image.scale, _jac, dx, dy, flux_scaling)

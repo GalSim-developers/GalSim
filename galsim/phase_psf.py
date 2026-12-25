@@ -1565,8 +1565,8 @@ class PhaseScreenPSF(GSObject):
         self._prepareDraw()
         return self._ii._kValue(kpos)
 
-    def _drawReal(self, image, jac=None, offset=(0.,0.), flux_scaling=1.):
-        self._ii._drawReal(image, jac, offset, flux_scaling)
+    def _drawReal(self, image, jac=None, offset=(0.,0.), flux_scaling=1., low_mem=False):
+        self._ii._drawReal(image, jac, offset, flux_scaling, low_mem=low_mem)
 
     def _shoot(self, photons, rng):
         if not self._geometric_shooting:
@@ -2056,8 +2056,8 @@ class OpticalPSF(GSObject):
     def _kValue(self, kpos):
         return self._psf._kValue(kpos)
 
-    def _drawReal(self, image, jac=None, offset=(0.,0.), flux_scaling=1.):
-        self._psf._drawReal(image, jac, offset, flux_scaling)
+    def _drawReal(self, image, jac=None, offset=(0.,0.), flux_scaling=1., low_mem=False):
+        self._psf._drawReal(image, jac, offset, flux_scaling, low_mem=low_mem)
 
     def _shoot(self, photons, rng):
         self._psf._shoot(photons, rng)

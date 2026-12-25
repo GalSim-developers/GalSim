@@ -635,7 +635,7 @@ class InterpolatedImage(GSObject):
             return self._x_interpolant.krange / max_scale
 
     def _clear_sbprofile(self):
-        self.__dict__.pop('_sbp', None)
+        super()._clear_sbprofile()
         self.__dict__.pop('_sbii', None)
 
     def __eq__(self, other):
@@ -736,10 +736,12 @@ class InterpolatedImage(GSObject):
             self._sbp.shoot(photons._pa, rng._rng)
         photons.flux *= self._flux_per_photon
 
-    def _drawReal(self, image, jac=None, offset=(0.,0.), flux_scaling=1.):
+    def _drawReal(self, image, jac=None, offset=(0.,0.), flux_scaling=1., low_mem=False):
         dx,dy = offset
         _jac = 0 if jac is None else jac.__array_interface__['data'][0]
         self._sbp.draw(image._image, image.scale, _jac, dx, dy, flux_scaling)
+        if low_mem:
+            self._clear_sbprofile()
 
     def _drawKImage(self, image, jac=None, low_mem=False):
         _jac = 0 if jac is None else jac.__array_interface__['data'][0]
