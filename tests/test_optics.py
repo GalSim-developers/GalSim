@@ -815,6 +815,12 @@ def test_stepk_maxk_iipad():
 def test_low_mem():
     """Check optical PSF memory use during initialization and low-memory drawing.
     """
+    # The PSF shares its pixels with the padded image and releases the temporary maxk FFT.
+    psf = galsim.OpticalPSF(lam=500., diam=4.)
+    ii = psf._psf._real_ii
+    assert np.shares_memory(psf._psf._img.array, ii.image.array)
+    assert '_sbii' not in ii.__dict__
+
     # Low-memory draws release the cached Fourier image without changing the result.
     im = psf.drawImage(nx=16, ny=16, scale=0.2)
     assert '_sbii' in ii.__dict__
