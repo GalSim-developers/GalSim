@@ -628,10 +628,15 @@ class InterpolatedImage(GSObject):
             else:
                 # If not a bool, then value is max_maxk
                 self._sbii.calculateMaxK(float(calculate_maxk))
-            self.__dict__.pop('_sbp')  # Need to remake it.
-            return self._sbii.maxK() / max_scale
+            maxk = self._sbii.maxK() / max_scale
+            self._clear_sbprofile()  # We'll need to remake it, since maxk changed.
+            return maxk
         else:
             return self._x_interpolant.krange / max_scale
+
+    def _clear_sbprofile(self):
+        self.__dict__.pop('_sbp', None)
+        self.__dict__.pop('_sbii', None)
 
     def __eq__(self, other):
         return (self is other or
