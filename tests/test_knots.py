@@ -112,7 +112,8 @@ def test_low_mem():
         np.testing.assert_array_equal(actual.array, expected.array)
         assert '_sbp' not in obj.__dict__
 
-    # Accessing stepk or maxk does not recreate _sbp.
+    # Freeing memory again leaves stepk and maxk intact, and accessing them does not recreate _sbp.
+    obj._free_mem()
     assert obj.stepk == stepk
     assert obj.maxk == maxk
     assert '_sbp' not in obj.__dict__
