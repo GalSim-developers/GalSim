@@ -392,14 +392,18 @@ class Convolution(GSObject):
         kv_list = [obj.kValue(pos) for obj in self.obj_list]
         return np.prod(kv_list)
 
-    def _drawReal(self, image, jac=None, offset=(0.,0.), flux_scaling=1.):
+    def _drawReal(self, image, jac=None, offset=(0.,0.), flux_scaling=1., low_mem=False):
         if len(self.obj_list) == 1:
-            self.obj_list[0]._drawReal(image, jac, offset, flux_scaling)
+            if low_mem:
+                super()._clear_sbprofile()
+            self.obj_list[0]._drawReal(image, jac, offset, flux_scaling, low_mem=low_mem)
         elif len(self.obj_list) == 2:
             try:
                 _jac = 0 if jac is None else jac.__array_interface__['data'][0]
                 dx,dy = offset
                 self._sbp.draw(image._image, image.scale, _jac, dx, dy, flux_scaling)
+                if low_mem:
+                    self._clear_sbprofile()
             except (AttributeError, RuntimeError):
                 raise GalSimError(
                     "At least one profile in %s does not implement real-space convolution"%self) from None
@@ -418,12 +422,19 @@ class Convolution(GSObject):
             photons.convolve(p1, rng)
 
     def _drawKImage(self, image, jac=None, low_mem=False):
+        if low_mem:
+            super()._clear_sbprofile()
         self.obj_list[0]._drawKImage(image, jac, low_mem=low_mem)
         if len(self.obj_list) > 1:
             im1 = image.copy()
             for obj in self.obj_list[1:]:
                 obj._drawKImage(im1, jac, low_mem=low_mem)
                 image *= im1
+
+    def _clear_sbprofile(self):
+        super()._clear_sbprofile()
+        for obj in self.obj_list:
+            obj._clear_sbprofile()
 
     def __getstate__(self):
         d = self.__dict__.copy()
