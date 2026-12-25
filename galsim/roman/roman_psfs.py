@@ -48,7 +48,8 @@ def getPSF(SCA, bandpass,
            n_waves=None, extra_aberrations=None,
            wavelength=None, gsparams=None,
            logger=None, high_accuracy=None, approximate_struts=None,
-           boresight=None, telescope_PA=None, interpolant='lanczos15'):
+           boresight=None, telescope_PA=None, interpolant='lanczos15',
+           _force_stepk=0., _force_maxk=0.):
     """Get a single PSF for Roman ST observations.
 
     The user must provide the SCA and bandpass; the latter is used when setting up the pupil
@@ -205,6 +206,10 @@ def getPSF(SCA, bandpass,
                             from celestial north toward east, as a `galsim.Angle`. [default: None]
         interpolant:        Interpolant instance or string to pass to `OpticalPSF`.
                             [default: 'lanczos15']
+        _force_stepk:       If positive, use this stepk (in inverse arcseconds) for the underlying
+                            OpticalPSF at all wavelengths. [default: 0.]
+        _force_maxk:        If positive, use this maxk (in inverse arcseconds) for the underlying
+                            OpticalPSF at all wavelengths. [default: 0.]
 
     Returns:
         A single PSF object (either a ChromaticOpticalPSF or an OpticalPSF depending on the
@@ -295,7 +300,7 @@ def getPSF(SCA, bandpass,
     # Now call _get_single_PSF().
     psf = _get_single_PSF(SCA, bandpass, SCA_pos, pupil_bin,
                           n_waves, extra_aberrations, wavelength,
-                          gsparams, interpolant)
+                          gsparams, interpolant, _force_stepk, _force_maxk)
 
     if wcs is not None:
         _, wcs_shear, wcs_theta, flip = wcs.jacobian(image_pos=SCA_pos).getDecomposition()
@@ -397,7 +402,7 @@ _make_aperture = LRU_Cache(__make_aperture)
 
 def _get_single_PSF(SCA, bandpass, SCA_pos, pupil_bin,
                     n_waves, extra_aberrations, wavelength,
-                    gsparams, interpolant):
+                    gsparams, interpolant, _force_stepk, _force_maxk):
     """Routine for making a single PSF.  This gets called by `getPSF` after it parses all the
        options that were passed in.  Users will not directly interact with this routine.
     """
@@ -447,7 +452,7 @@ def _get_single_PSF(SCA, bandpass, SCA_pos, pupil_bin,
     # Now set up the PSF, including the option to interpolate over waves
     if wavelength is None:
         PSF = RomanChromaticPSF(waves, use_aberrations, aper, bp.blue_limit, bp.red_limit,
-                                gsparams, interpolant)
+                                gsparams, interpolant, _force_stepk, _force_maxk)
         if n_waves is not None:
             PSF = PSF.interpolate(waves=np.linspace(bp.blue_limit, bp.red_limit, n_waves),
                                   oversample_fac=1.5)
@@ -456,7 +461,8 @@ def _get_single_PSF(SCA, bandpass, SCA_pos, pupil_bin,
         tmp_aberrations = use_aberrations / (wavelength*1.e-9)
         PSF = OpticalPSF(lam=wavelength, diam=aper.diam,
                          aberrations=tmp_aberrations,
-                         aper=aper, gsparams=gsparams, interpolant=interpolant)
+                         aper=aper, gsparams=gsparams, interpolant=interpolant,
+                         _force_stepk=_force_stepk, _force_maxk=_force_maxk)
 
     # The project's pupil plane mask and aberrations are all defined in terms of the entrance
     # pupil. We need to rotate this by 180 degrees into the exit pupil coordinates, which
@@ -535,7 +541,7 @@ class RomanChromaticPSF(ChromaticOpticalPSF):
     tabulated values.
     """
     def __init__(self, waves, aberrations, aper, blue_limit, red_limit,
-                 gsparams=None, interpolant='lanczos15'):
+                 gsparams=None, interpolant='lanczos15', _force_stepk=0., _force_maxk=0.):
         self._waves = np.asarray(waves)
         self._aberrations = np.asarray(aberrations)
         self.blue_limit = float(blue_limit)
@@ -544,19 +550,19 @@ class RomanChromaticPSF(ChromaticOpticalPSF):
         wave = self._waves[index]
         nominal = self._aberrations[index]/(wave*1.e-9)
         super().__init__(lam=wave, diam=aper.diam, aberrations=nominal,
-                         aper=aper, gsparams=gsparams, interpolant=interpolant)
+                         aper=aper, gsparams=gsparams, interpolant=interpolant,
+                         _force_stepk=_force_stepk, _force_maxk=_force_maxk)
 
     @property
     def wave_list(self):
         return self._waves
 
-    def evaluateAtWavelength(self, wave):
+    def _get_aberrations(self, wave):
         if not self.blue_limit <= wave <= self.red_limit:
             raise GalSimRangeError("Wavelength is outside the Roman PSF range.", wave,
                                    self.blue_limit, self.red_limit)
         aberrations = _interp_wavelength(self._waves, self._aberrations, wave)
-        return OpticalPSF(lam=wave, diam=self.diam, aberrations=aberrations/(wave*1.e-9),
-                          aper=self._aper, gsparams=self.gsparams, interpolant=self.interpolant)
+        return aberrations / (wave*1.e-9)
 
     def __eq__(self, other):
         return (isinstance(other, RomanChromaticPSF) and super().__eq__(other)
@@ -569,6 +575,7 @@ class RomanChromaticPSF(ChromaticOpticalPSF):
                      self.blue_limit, self.red_limit))
 
     def __repr__(self):
-        return ('galsim.roman.roman_psfs.RomanChromaticPSF(%r, %r, %r, %r, %r, %r, %r)' %
+        return ('galsim.roman.roman_psfs.RomanChromaticPSF(%r, %r, %r, %r, %r, %r, %r, %r, %r)' %
                 (self._waves.tolist(), self._aberrations.tolist(), self._aper,
-                 self.blue_limit, self.red_limit, self.gsparams, self.interpolant))
+                 self.blue_limit, self.red_limit, self.gsparams, self.interpolant,
+                 self._force_stepk, self._force_maxk))
