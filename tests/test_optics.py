@@ -777,6 +777,7 @@ def test_stepk_maxk_iipad():
     """Test options to specify (or not) stepk, maxk, and ii_pad_factor.
     """
     import time
+    import pickle
     lam = 500
     diam = 4.0
 
@@ -793,8 +794,30 @@ def test_stepk_maxk_iipad():
     np.testing.assert_almost_equal(
             psf2.maxk, maxk*2.0, decimal=7,
             err_msg="OpticalPSF did not adopt forced value for maxk")
+    assert '_psf' not in psf2.__dict__
 
     check_pickle(psf2)
+
+    # Pickling preserves stepk, maxk without keeping _psf.
+    restored = pickle.loads(pickle.dumps(psf))
+    assert restored == psf
+    assert restored.stepk == stepk
+    assert restored.maxk == maxk
+    assert '_psf' not in restored.__dict__
+
+    # Changing GSParams recalculates them but preserves forced values.
+    gsp = galsim.GSParams(folding_threshold=0.01, maxk_threshold=0.002)
+    updated = psf.withGSParams(gsp)
+    fresh = galsim.OpticalPSF(lam=lam, diam=diam, aper=psf._aper, gsparams=gsp)
+    assert updated.stepk == fresh.stepk
+    assert updated.maxk == fresh.maxk
+    assert '_psf' in updated.__dict__  # _psf was required to be built to calculate stepk, maxk.
+    assert updated.stepk != stepk
+    assert updated.maxk != maxk
+    updated = psf2.withGSParams(gsp)  # This one had forced stepk, maxk.
+    assert updated.stepk == psf2.stepk
+    assert updated.maxk == psf2.maxk
+    assert '_psf' not in updated.__dict__
 
     t0 = time.time()
     psf3 = galsim.OpticalPSF(lam=lam, diam=diam, ii_pad_factor=1.)
@@ -809,6 +832,47 @@ def test_stepk_maxk_iipad():
 
     # Peak is ~0.2, to 1e-5 is pretty good.
     np.testing.assert_allclose(im.array, im3.array, rtol=0, atol=1e-5)
+
+
+@timer
+def test_low_mem():
+    """Check optical PSF memory use during initialization and low-memory drawing.
+    """
+    # The PSF shares its pixels with the padded image and releases the temporary maxk FFT.
+    psf = galsim.OpticalPSF(lam=500., diam=4.)
+    ii = psf._psf._real_ii
+    assert np.shares_memory(psf._psf._img.array, ii.image.array)
+    assert '_sbii' not in ii.__dict__
+
+    # Low-memory draws release the sampled optical PSF without changing the result.
+    im = psf.drawImage(nx=16, ny=16, scale=0.2)
+    stepk = psf.stepk
+    maxk = psf.maxk
+    assert '_sbii' in ii.__dict__
+    np.testing.assert_array_equal(psf.drawImage(im.copy(), low_mem=True).array, im.array)
+    assert '_psf' not in psf.__dict__
+
+    # Freeing memory again leaves stepk and maxk intact, and accessing them does not recreate _psf.
+    psf._free_mem()
+    assert psf.stepk == stepk
+    assert psf.maxk == maxk
+    assert '_psf' not in psf.__dict__
+
+    # The same behavior applies to drawing in real space.
+    im = psf.drawImage(nx=16, ny=16, scale=0.2, method='no_pixel')
+    np.testing.assert_array_equal(psf.drawImage(im.copy(), method='no_pixel', low_mem=True).array,
+                                  im.array)
+    assert '_psf' not in psf.__dict__
+
+    # The option propagates through sums, transformations, and convolutions in Fourier space.
+    psf2 = galsim.OpticalPSF(lam=500., diam=4., defocus=0.1)
+    combo = galsim.Convolve(galsim.Add(psf.rotate(30*galsim.degrees), psf2),
+                            galsim.Gaussian(sigma=0.1))
+    kimage = combo.drawKImage(nx=24, ny=24, scale=1.)
+    np.testing.assert_array_equal(combo.drawKImage(image=kimage.copy(), low_mem=True).array,
+                                  kimage.array)
+    assert '_psf' not in psf.__dict__
+    assert '_psf' not in psf2.__dict__
 
 
 @timer

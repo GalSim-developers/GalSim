@@ -1292,7 +1292,7 @@ class GSObject:
                   n_photons=0., rng=None, max_extra_noise=0.,
                   poisson_flux=None, sensor=None, photon_ops=None, n_subsample=3, maxN=None,
                   save_photons=False, bandpass=None, setup_only=False,
-                  surface_ops=None):
+                  surface_ops=None, low_mem=False):
         """Draws an `Image` of the object.
 
         The drawImage() method is used to draw an `Image` of the current object using one of several
@@ -1641,6 +1641,9 @@ class GSObject:
                             is set up correctly.  This is used internally by GalSim, but there
                             may be cases where the user will want the same functionality.
                             [default: False]
+            low_mem:        Potentially reduce memory by releasing intermediate data created for
+                            drawing after it has been used. Subsequent draws may need to
+                            recalculate these data. [default: False]
 
         Returns:
             the drawn `Image`.
@@ -1814,9 +1817,9 @@ class GSObject:
                 add = add_to_image
 
             if prof.is_analytic_x:
-                added_photons = prof.drawReal(draw_image, add)
+                added_photons = prof.drawReal(draw_image, add, low_mem=low_mem)
             else:
-                added_photons = prof.drawFFT(draw_image, add)
+                added_photons = prof.drawFFT(draw_image, add, low_mem=low_mem)
 
             if sensor is not None:
                 if maxN is not None and maxN < added_photons:
@@ -1849,7 +1852,7 @@ class GSObject:
 
         return image
 
-    def drawReal(self, image, add_to_image=False):
+    def drawReal(self, image, add_to_image=False, low_mem=False):
         """
         Draw this profile into an `Image` by direct evaluation at the location of each pixel.
 
@@ -1871,6 +1874,7 @@ class GSObject:
             image:          The `Image` onto which to place the flux. [required]
             add_to_image:   Whether to add flux to the existing image rather than clear out
                             anything in the image before drawing. [default: False]
+            low_mem:        Release intermediate drawing data after use. [default: False]
 
         Returns:
             The total flux drawn inside the image bounds.
@@ -1879,7 +1883,7 @@ class GSObject:
             raise GalSimValueError("drawReal requires an image with a PixelScale wcs", image)
 
         if image.dtype in (np.float64, np.float32) and not add_to_image and image.iscontiguous:
-            self._drawReal(image)
+            self._drawReal(image, low_mem=low_mem)
             return image.array.sum(dtype=float)
         else:
             # Need a temporary
@@ -1887,14 +1891,14 @@ class GSObject:
                 im1 = ImageD(bounds=image.bounds, scale=image.scale)
             else:
                 im1 = ImageF(bounds=image.bounds, scale=image.scale)
-            self._drawReal(im1)
+            self._drawReal(im1, low_mem=low_mem)
             if add_to_image:
                 image += im1
             else:
                 image._copyFrom(im1)
             return im1.array.sum(dtype=float)
 
-    def _drawReal(self, image, jac=None, offset=(0.,0.), flux_scaling=1.):
+    def _drawReal(self, image, jac=None, offset=(0.,0.), flux_scaling=1., low_mem=False):
         """A version of `drawReal` without the sanity checks or some options.
 
         This is nearly equivalent to the regular ``drawReal(image, add_to_image=False)``, but
@@ -1902,6 +1906,9 @@ class GSObject:
         (``image.iscontiguous`` must be True).
         """
         raise NotImplementedError("%s does not implement drawReal"%self.__class__.__name__)
+
+    def _free_mem(self):
+        self.__dict__.pop('_sbp', None)
 
     def getGoodImageSize(self, pixel_scale):
         """Return a good size to use for drawing this profile.
@@ -2017,7 +2024,7 @@ class GSObject:
         added_photons = temp.array.sum(dtype=float)
         return added_photons
 
-    def drawFFT(self, image, add_to_image=False):
+    def drawFFT(self, image, add_to_image=False, low_mem=False):
         """
         Draw this profile into an `Image` by computing the k-space image and performing an FFT.
 
@@ -2039,6 +2046,7 @@ class GSObject:
             image:          The `Image` onto which to place the flux. [required]
             add_to_image:   Whether to add flux to the existing image rather than clear out
                             anything in the image before drawing. [default: False]
+            low_mem:        Release intermediate Fourier data after use. [default: False]
 
         Returns:
             The total flux drawn inside the image bounds.
@@ -2047,7 +2055,7 @@ class GSObject:
             raise GalSimValueError("drawPhot requires an image with a PixelScale wcs", image)
 
         kimage, wrap_size = self.drawFFT_makeKImage(image)
-        self._drawKImage(kimage)
+        self._drawKImage(kimage, low_mem=low_mem)
         return self.drawFFT_finish(image, kimage, wrap_size, add_to_image)
 
     def _calculate_nphotons(self, n_photons, poisson_flux, max_extra_noise, rng):
@@ -2468,7 +2476,8 @@ class GSObject:
         photon_array.convolve(p1, rng)
 
     def drawKImage(self, image=None, nx=None, ny=None, bounds=None, scale=None,
-                   add_to_image=False, recenter=True, bandpass=None, setup_only=False):
+                   add_to_image=False, recenter=True, bandpass=None, setup_only=False,
+                   low_mem=False):
         """Draws the k-space (complex) `Image` of the object, with bounds optionally set by input
         `Image` instance.
 
@@ -2513,6 +2522,9 @@ class GSObject:
                             is set up correctly.  This is used internally by GalSim, but there
                             may be cases where the user will want the same functionality.
                             [default: False]
+            low_mem:        Potentially reduce memory by releasing intermediate data created for
+                            drawing after it has been used. Subsequent draws may need to
+                            recalculate these data. [default: False]
 
         Returns:
             an `Image` instance (created if necessary)
@@ -2580,14 +2592,14 @@ class GSObject:
             return image
 
         if not add_to_image and image.iscontiguous:
-            self._drawKImage(image)
+            self._drawKImage(image, low_mem=low_mem)
         else:
             im2 = Image(bounds=image.bounds, dtype=image.dtype, scale=image.scale)
-            self._drawKImage(im2)
+            self._drawKImage(im2, low_mem=low_mem)
             image += im2
         return image
 
-    def _drawKImage(self, image, jac=None):  # pragma: no cover  (all our classes override this)
+    def _drawKImage(self, image, jac=None, low_mem=False):  # pragma: no cover  (all our classes override this)
         """A version of `drawKImage` without the sanity checks or some options.
 
         Equivalent to ``drawKImage(image, add_to_image=False, recenter=False, add_to_image=False)``,
@@ -2600,6 +2612,7 @@ class GSObject:
 
         Parameters:
             image:      The `Image` onto which to draw the k-space image. [required]
+            low_mem:    Release intermediate Fourier data after use. [default: False]
         """
         raise NotImplementedError("%s does not implement drawKImage"%self.__class__.__name__)
 

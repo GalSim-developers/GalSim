@@ -568,7 +568,9 @@ class Transformation(GSObject):
         fwdT_kpos = _PositionD(*self._fwdT(kpos.x, kpos.y))
         return self._original._kValue(fwdT_kpos) * self._kfactor(kpos.x, kpos.y)
 
-    def _drawReal(self, image, jac=None, offset=(0.,0.), flux_scaling=1.):
+    def _drawReal(self, image, jac=None, offset=(0.,0.), flux_scaling=1., low_mem=False):
+        if low_mem:
+            super()._free_mem()
         dx, dy = offset
         if self._has_offset:
             if jac is not None:
@@ -580,7 +582,7 @@ class Transformation(GSObject):
             dy += y1
         flux_scaling *= self._flux_scaling
         jac = self._jac if jac is None else jac if self._jac is None else jac.dot(self._jac)
-        self._original._drawReal(image, jac, (dx, dy), flux_scaling)
+        self._original._drawReal(image, jac, (dx, dy), flux_scaling, low_mem=low_mem)
 
     def _shoot(self, photons, rng):
         self._original._shoot(photons, rng)
@@ -589,9 +591,11 @@ class Transformation(GSObject):
         photons.y += self._dy
         photons.scaleFlux(self._flux_scaling)
 
-    def _drawKImage(self, image, jac=None):
+    def _drawKImage(self, image, jac=None, low_mem=False):
+        if low_mem:
+            super()._free_mem()
         jac1 = self._jac if jac is None else jac if self._jac is None else jac.dot(self._jac)
-        self._original._drawKImage(image, jac1)
+        self._original._drawKImage(image, jac1, low_mem=low_mem)
 
         if self._has_offset:
             _jac = 0 if jac is None else jac.__array_interface__['data'][0]
@@ -599,6 +603,10 @@ class Transformation(GSObject):
                                       self._dx, self._dy, self._flux_scaling)
         elif abs(self._flux_scaling-1.) > self._gsparams.kvalue_accuracy:
             image *= self._flux_scaling
+
+    def _free_mem(self):
+        super()._free_mem()
+        self._original._free_mem()
 
 
 def _Transform(obj, jac=None, offset=(0.,0.), flux_ratio=1.):

@@ -210,7 +210,7 @@ class InclinedExponential(GSObject):
     def _kValue(self, kpos):
         return self._sbp.kValue(kpos._p)
 
-    def _drawKImage(self, image, jac=None):
+    def _drawKImage(self, image, jac=None, low_mem=False):
         _jac = 0 if jac is None else jac.__array_interface__['data'][0]
         self._sbp.drawK(image._image, image.scale, _jac)
 
@@ -464,7 +464,7 @@ class InclinedSersic(GSObject):
     def _kValue(self, kpos):
         return self._sbp.kValue(kpos._p)
 
-    def _drawKImage(self, image, jac=None):
+    def _drawKImage(self, image, jac=None, low_mem=False):
         _jac = 0 if jac is None else jac.__array_interface__['data'][0]
         self._sbp.drawK(image._image, image.scale, _jac)
 

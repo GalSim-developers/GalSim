@@ -1321,6 +1321,9 @@ class PhaseScreenPSF(GSObject):
                 pad_factor=self._ii_pad_factor,
                 use_true_center=False, gsparams=self._gsparams)
 
+        # Share the PSF pixels with the padded InterpolatedImage, keeping the original bounds.
+        self._img = _Image(ii.image.array, self._img.bounds, self._img.wcs)
+
         if not self._suppress_warning:
             specified_stepk = 2*np.pi/(self._img.array.shape[0]*self.scale)
             observed_stepk = ii.stepk
@@ -1562,8 +1565,8 @@ class PhaseScreenPSF(GSObject):
         self._prepareDraw()
         return self._ii._kValue(kpos)
 
-    def _drawReal(self, image, jac=None, offset=(0.,0.), flux_scaling=1.):
-        self._ii._drawReal(image, jac, offset, flux_scaling)
+    def _drawReal(self, image, jac=None, offset=(0.,0.), flux_scaling=1., low_mem=False):
+        self._ii._drawReal(image, jac, offset, flux_scaling, low_mem=low_mem)
 
     def _shoot(self, photons, rng):
         if not self._geometric_shooting:
@@ -1596,8 +1599,8 @@ class PhaseScreenPSF(GSObject):
             self.second_kick._shoot(p2, rng)
             photons.convolve(p2, rng)
 
-    def _drawKImage(self, image, jac=None):
-        self._ii._drawKImage(image, jac)
+    def _drawKImage(self, image, jac=None, low_mem=False):
+        self._ii._drawKImage(image, jac, low_mem=low_mem)
 
     @property
     def img(self):
@@ -2015,12 +2018,27 @@ class OpticalPSF(GSObject):
     def __setstate__(self, d):
         self.__dict__ = d
 
-    @property
+    def withGSParams(self, gsparams=None, **kwargs):
+        gsparams = GSParams.check(gsparams, self.gsparams, **kwargs)
+        if gsparams == self.gsparams: return self
+        ret = super().withGSParams(gsparams)
+        # Calculated stepk or maxk are invalid. Keep forced ones though.
+        if self._force_stepk <= 0.:
+            ret.__dict__.pop('_stepk', None)
+        if self._force_maxk <= 0.:
+            ret.__dict__.pop('_maxk', None)
+        return ret
+
+    @lazy_property
     def _maxk(self):
+        if self._force_maxk > 0.:
+            return self._force_maxk
         return self._psf.maxk
 
-    @property
+    @lazy_property
     def _stepk(self):
+        if self._force_stepk > 0.:
+            return self._force_stepk
         return self._psf.stepk
 
     @property
@@ -2053,14 +2071,25 @@ class OpticalPSF(GSObject):
     def _kValue(self, kpos):
         return self._psf._kValue(kpos)
 
-    def _drawReal(self, image, jac=None, offset=(0.,0.), flux_scaling=1.):
-        self._psf._drawReal(image, jac, offset, flux_scaling)
+    def _drawReal(self, image, jac=None, offset=(0.,0.), flux_scaling=1., low_mem=False):
+        self._psf._drawReal(image, jac, offset, flux_scaling, low_mem=low_mem)
+        if low_mem:
+            self._free_mem()
 
     def _shoot(self, photons, rng):
         self._psf._shoot(photons, rng)
 
-    def _drawKImage(self, image, jac=None):
-        self._psf._drawKImage(image, jac)
+    def _drawKImage(self, image, jac=None, low_mem=False):
+        self._psf._drawKImage(image, jac, low_mem=low_mem)
+        if low_mem:
+            self._free_mem()
+
+    def _free_mem(self):
+        # Retain calculated stepk, maxk values when releasing the sampled image.
+        if '_psf' in self.__dict__:
+            self._stepk = self._psf.stepk
+            self._maxk = self._psf.maxk
+            del self._psf
 
     @doc_inherit
     def withFlux(self, flux):

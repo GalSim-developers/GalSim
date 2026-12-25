@@ -301,12 +301,14 @@ class Sum(GSObject):
         kv_list = [obj.kValue(pos) for obj in self.obj_list]
         return np.sum(kv_list)
 
-    def _drawReal(self, image, jac=None, offset=(0.,0.), flux_scaling=1.):
-        self.obj_list[0]._drawReal(image, jac, offset, flux_scaling)
+    def _drawReal(self, image, jac=None, offset=(0.,0.), flux_scaling=1., low_mem=False):
+        if low_mem:
+            super()._free_mem()
+        self.obj_list[0]._drawReal(image, jac, offset, flux_scaling, low_mem=low_mem)
         if len(self.obj_list) > 1:
             im1 = image.copy()
             for obj in self.obj_list[1:]:
-                obj._drawReal(im1, jac, offset, flux_scaling)
+                obj._drawReal(im1, jac, offset, flux_scaling, low_mem=low_mem)
                 image += im1
 
     def _shoot(self, photons, rng):
@@ -338,13 +340,20 @@ class Sum(GSObject):
             temp.flux = fluxPerPhoton
             photons._copyFrom(temp, use, slice(None))
 
-    def _drawKImage(self, image, jac=None):
-        self.obj_list[0]._drawKImage(image, jac)
+    def _drawKImage(self, image, jac=None, low_mem=False):
+        if low_mem:
+            super()._free_mem()
+        self.obj_list[0]._drawKImage(image, jac, low_mem=low_mem)
         if len(self.obj_list) > 1:
             im1 = image.copy()
             for obj in self.obj_list[1:]:
-                obj._drawKImage(im1, jac)
+                obj._drawKImage(im1, jac, low_mem=low_mem)
                 image += im1
+
+    def _free_mem(self):
+        super()._free_mem()
+        for obj in self.obj_list:
+            obj._free_mem()
 
     def __getstate__(self):
         d = self.__dict__.copy()

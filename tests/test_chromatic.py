@@ -2219,6 +2219,22 @@ def test_ChromaticOpticalPSF(run_slow):
                                       pupil_plane_im=pupil_plane_im)
     check_pickle(psf2)
 
+    # Chromatic draws propagate low_mem to the underlying monochromatic PSF.
+    mono = psf2.evaluateAtWavelength(lam)
+    chrom = mono * disk_SED
+    kimage = chrom.drawKImage(bandpass, nx=24, ny=24, scale=1.)
+    assert '_sbii' in mono._psf._real_ii.__dict__
+    np.testing.assert_array_equal(chrom.drawKImage(bandpass, image=kimage.copy(), low_mem=True).array,
+                                  kimage.array)
+    assert '_psf' not in mono.__dict__
+
+    # Low-memory drawing also works through a non-separable chromatic convolution.
+    small_bp = galsim.Bandpass(galsim.LookupTable([550., 600., 650.], [1., 1., 1.]), 'nm')
+    obj = galsim.Convolve(star, psf2)
+    image = obj.drawImage(small_bp, nx=24, ny=24, scale=scale, low_mem=True)
+    np.testing.assert_array_equal(obj.drawImage(small_bp, image=image.copy()).array,
+                                  image.array)
+
     # And some invalid options.
     with assert_raises(galsim.GalSimIncompatibleValuesError):
         galsim.ChromaticOpticalPSF(lam=lam, diam=diam, aberrations=aberrations, lam_over_diam=0.02)

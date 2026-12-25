@@ -1426,6 +1426,89 @@ def test_stepk_maxk():
 
 
 @timer
+def test_low_mem():
+    """Check low_mem option when drawing InterpolatedImage.
+    """
+    # The maxk calculation needs _sbp, but releases it immediately.
+    image = galsim.Gaussian(sigma=0.5).drawImage(nx=32, ny=32, scale=0.2)
+    obj = galsim.InterpolatedImage(image)
+    assert '_sbii' not in obj.__dict__
+    assert '_sbp' not in obj.__dict__
+
+    # Normal drawing creates _sbp and _sbii
+    kimage = obj.drawKImage(nx=32, ny=32, scale=0.4)
+    assert '_sbii' in obj.__dict__
+    assert '_sbp' in obj.__dict__
+
+    # Drawing with low_mem releases them. They get recreated as needed for multiple draws.
+    for _ in range(2):
+        drawn = obj.drawKImage(image=kimage.copy(), low_mem=True)
+        np.testing.assert_array_equal(drawn.array, kimage.array)
+        assert '_sbii' not in obj.__dict__
+        assert '_sbp' not in obj.__dict__
+
+    # The same pattern holds for drawImage when using FFTs.
+    expected = obj.drawImage(nx=32, ny=32, scale=0.2, method='fft')
+    assert '_sbii' in obj.__dict__
+    assert '_sbp' in obj.__dict__
+    actual = obj.drawImage(image=expected.copy(), method='fft', low_mem=True)
+    np.testing.assert_array_equal(actual.array, expected.array)
+    assert '_sbii' not in obj.__dict__
+    assert '_sbp' not in obj.__dict__
+
+    # The option is propagated through to InterpolatedImages that are in composite objects.
+    obj2 = galsim.Convolve(galsim.Gaussian(sigma=0.4), obj)
+    expected = obj2.drawImage(nx=32, ny=32, scale=0.2)
+    assert '_sbii' in obj.__dict__
+    assert '_sbp' in obj.__dict__
+    actual = obj2.drawImage(image=expected.copy(), low_mem=True)
+    np.testing.assert_array_equal(actual.array, expected.array)
+    assert '_sbii' not in obj.__dict__
+    assert '_sbp' not in obj.__dict__
+
+    # Even when it's deep in a complex combination.
+    obj3 = (obj2.shear(g1=0.1, g2=0) + galsim.Gaussian(sigma=0.3)).dilate(1.3)
+    expected = obj3.drawImage(nx=32, ny=32, scale=0.2)
+    assert '_sbii' in obj.__dict__
+    assert '_sbp' in obj.__dict__
+    actual = obj3.drawImage(image=expected.copy(), low_mem=True)
+    np.testing.assert_array_equal(actual.array, expected.array)
+    assert '_sbii' not in obj.__dict__
+    assert '_sbp' not in obj.__dict__
+
+    # Real-space drawing also releases _sbp.
+    expected = obj.drawImage(nx=32, ny=32, scale=0.2, method='no_pixel')
+    assert '_sbp' in obj.__dict__
+    actual = obj.drawImage(image=expected.copy(), method='no_pixel', low_mem=True)
+    np.testing.assert_array_equal(actual.array, expected.array)
+    assert '_sbii' not in obj.__dict__
+    assert '_sbp' not in obj.__dict__
+
+    # Real-space convolution builds C++ wrappers around its components. All of these
+    # references need to be released to free the memory in the InterpolatedImage.
+    transformed = obj.shear(g1=0.1)
+    summed = transformed + galsim.Gaussian(sigma=0.3)
+    conv = galsim.Convolve(summed, galsim.Pixel(scale=0.2), real_space=True)
+    expected = conv.drawImage(nx=12, ny=12, scale=0.2, method='no_pixel')
+    for component in (conv, summed, transformed, obj):
+        assert '_sbp' in component.__dict__
+    actual = conv.drawImage(image=expected.copy(), method='no_pixel', low_mem=True)
+    np.testing.assert_array_equal(actual.array, expected.array)
+    for component in (conv, summed, transformed, obj):
+        assert '_sbp' not in component.__dict__
+    assert '_sbii' not in obj.__dict__
+
+    # Cover the trivial case of Real-space convolution of a single object.
+    obj4 = galsim.Convolve(obj, real_space=True)
+    expected = obj4.drawImage(nx=32, ny=32, scale=0.2, method='no_pixel')
+    assert '_sbp' in obj.__dict__
+    actual = obj4.drawImage(image=expected.copy(), method='no_pixel', low_mem=True)
+    np.testing.assert_array_equal(actual.array, expected.array)
+    assert '_sbii' not in obj.__dict__
+    assert '_sbp' not in obj.__dict__
+
+
+@timer
 def test_kroundtrip(ref):
     """ Test that GSObjects `a` and `b` are the same when b = InterpolatedKImage(a.drawKImage)
     """
