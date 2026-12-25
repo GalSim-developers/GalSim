@@ -1498,6 +1498,15 @@ def test_low_mem():
         assert '_sbp' not in component.__dict__
     assert '_sbii' not in obj.__dict__
 
+    # Cover the trivial case of Real-space convolution of a single object.
+    obj4 = galsim.Convolve(obj, real_space=True)
+    expected = obj4.drawImage(nx=32, ny=32, scale=0.2, method='no_pixel')
+    assert '_sbp' in obj.__dict__
+    actual = obj4.drawImage(image=expected.copy(), method='no_pixel', low_mem=True)
+    np.testing.assert_array_equal(actual.array, expected.array)
+    assert '_sbii' not in obj.__dict__
+    assert '_sbp' not in obj.__dict__
+
 
 @timer
 def test_kroundtrip(ref):

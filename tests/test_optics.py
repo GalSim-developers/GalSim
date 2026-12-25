@@ -850,6 +850,10 @@ def test_low_mem():
     maxk = psf.maxk
     assert '_sbii' in ii.__dict__
     np.testing.assert_array_equal(psf.drawImage(im.copy(), low_mem=True).array, im.array)
+    assert '_psf' not in psf.__dict__
+
+    # Freeing memory again leaves stepk and maxk intact, and accessing them does not recreate _psf.
+    psf._free_mem()
     assert psf.stepk == stepk
     assert psf.maxk == maxk
     assert '_psf' not in psf.__dict__
