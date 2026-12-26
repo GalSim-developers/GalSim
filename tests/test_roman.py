@@ -751,7 +751,7 @@ def test_roman_psfs(run_slow):
     # able to use the same aperture object for each wavelength.
     interpolated_psf = psf_int.original
     for obj in interpolated_psf.objs[1:]:
-        assert obj._aper is interpolated_psf.objs[0]._aper
+        assert obj.aper is interpolated_psf.objs[0].aper
 
     # Check some invalid inputs.
     with assert_raises(TypeError):

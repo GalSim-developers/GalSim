@@ -15,6 +15,7 @@ Dependency Changes
 API Changes
 -----------
 
+- Made OpticalPSF a subclass of PhaseScreenPSF.
 
 
 Config Updates

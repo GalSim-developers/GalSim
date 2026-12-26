@@ -92,11 +92,9 @@ def test_OpticalPSF_flux(run_slow):
 
     check_pickle(optics_test, lambda x: x.drawImage(nx=20, ny=20, scale=1.7, method='no_pixel'))
     check_pickle(optics_test)
-    check_pickle(optics_test._psf)
-    check_pickle(optics_test._psf, lambda x: x.drawImage(nx=20, ny=20, scale=1.7, method='no_pixel'))
     check_basic(optics_test, "OpticalPSF")
-    assert optics_test._psf._screen_list.r0_500_effective is None
-    assert optics_test._screen == optics_test._psf.screen_list[0]
+    assert optics_test.screen_list.r0_500_effective is None
+    assert optics_test._screen == optics_test.screen_list[0]
 
     interpolant_test = galsim.OpticalPSF(lam_over_diam=4., interpolant='linear')
     check_pickle(interpolant_test)
@@ -441,8 +439,8 @@ def test_OpticalPSF_pupil_plane():
         warnings.warn("Could not find file {0}, so generating it from scratch.  This should only "
                       "happen if you intentionally deleted the file in order to regenerate it!"
                       .format(pp_file))
-        im = galsim.Image(ref_psf._psf.aper.illuminated.astype(float))
-        im.scale = ref_psf._psf.aper.pupil_plane_scale
+        im = galsim.Image(ref_psf.aper.illuminated.astype(float))
+        im.scale = ref_psf.aper.pupil_plane_scale
         print('pupil_plane image has scale = ',im.scale)
         im.write(os.path.join(imgdir, pp_file))
     pp_scale = im.scale
@@ -762,7 +760,7 @@ def test_OpticalPSF_aper():
     psf2 = galsim.OpticalPSF(lam=lam, diam=diam, oversampling=1.0, pad_factor=1.0)
     assert psf1 == psf2
 
-    im = galsim.Image((psf1._aper.illuminated).astype(int))
+    im = galsim.Image((psf1.aper.illuminated).astype(int))
 
     aper = galsim.Aperture(lam=lam, diam=diam, pupil_plane_im=im)
     psf1 = galsim.OpticalPSF(lam=lam, diam=diam, aper=aper)

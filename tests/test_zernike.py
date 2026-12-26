@@ -122,7 +122,7 @@ def test_annular_Zernike_limit():
                 im1.array, im2.array, atol=1e-10,
                 err_msg="annular Zernike with 1e-5 obscuration not close to circular Zernike")
 
-    check_pickle(psf1._aper)
+    check_pickle(psf1.aper)
     check_pickle(psf1)
     check_pickle(psf1, lambda x: x.drawImage())
     check_pickle(psf2)
