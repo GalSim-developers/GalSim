@@ -1466,8 +1466,8 @@ class Image:
         data = self.array.ravel()[indx]
         cumflux = np.cumsum(data, dtype=float)
 
-        # Find the first value with cumflux > 0.5 * flux
-        k = np.argmax(cumflux > flux_frac * flux)
+        # Find the first value with cumflux / flux > 0.5
+        k = np.argmax(cumflux / flux > flux_frac)
         flux_k = cumflux[k] / flux  # normalize to unit total flux
 
         # Interpolate (linearly) between this and the previous value.
@@ -1573,9 +1573,9 @@ class Image:
         if center is None:
             center = self.true_center
 
-        # If the full image has a larger maximum, use that.
-        Imax2 = np.max(self.array)
-        if Imax2 > Imax: Imax = Imax2
+        # If the full image has a larger absolute maximum, use that.
+        Imax2 = self.array.ravel()[np.argmax(np.abs(self.array))]
+        if abs(Imax2) > abs(Imax): Imax = Imax2
 
         # Use radii at centers of pixels.
         x,y = self.get_pixel_centers()
@@ -1588,8 +1588,8 @@ class Image:
         rsqf = rsq.ravel()[indx]
         data = self.array.ravel()[indx]
 
-        # Find the first value with I < 0.5 * Imax
-        k = np.argmax(data < 0.5 * Imax)
+        # Find the first value with I / Imax < 0.5
+        k = np.argmax(data / Imax < 0.5)
         # If there are duplicate rsq values, argmax won't be deterministic across numpy versions.
         # To achieve consistent results, we take the average of all data values with the same rsq.
         k2 = np.searchsorted(rsqf, rsqf[k], side='right')
