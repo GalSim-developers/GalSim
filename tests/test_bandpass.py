@@ -347,6 +347,43 @@ def test_thin():
 
 
 @timer
+def test_limits_in_wave_list():
+    """Test that limits between the tabulated wavelengths are included in wave_list.
+    """
+    flat_sed = galsim.SED('1', 'nm', 'fphotons')
+    sed = galsim.SED('CWW_Sbc_ext.sed', 'A', 'flambda')
+    wave = np.linspace(400, 800, 9)  # Every 50 nm
+    flat = galsim.LookupTable(wave, np.ones(9), 'linear')
+    flat_ang = galsim.LookupTable(wave*10, np.ones(9), 'linear')
+
+    for blue, red in [(430, 770), (430, 750), (450, 770), (450, 750), (510, 540)]:
+        for bp in [galsim.Bandpass(flat, 'nm', blue_limit=blue, red_limit=red),
+                   galsim.Bandpass(flat, 'nm').truncate(blue, red),
+                   galsim.Bandpass(flat, 'nm').truncate(blue_limit=blue).truncate(red_limit=red),
+                   galsim.Bandpass(flat_ang, 'A', blue_limit=blue*10, red_limit=red*10),
+                   galsim.Bandpass(flat_ang, 'A').truncate(blue, red)]:
+            assert bp.blue_limit == blue
+            assert bp.red_limit == red
+            true_wave_list = [blue] + [w for w in wave if blue < w < red] + [red]
+            np.testing.assert_allclose(bp.wave_list, true_wave_list, rtol=1.e-14)
+            np.testing.assert_allclose(flat_sed.calculateFlux(bp), red-blue)
+
+            # The limits matter for thin, since preserve_range=True should keep these.
+            thin_bp = bp.thin()
+            np.testing.assert_allclose(thin_bp.blue_limit, blue, rtol=1.e-14)
+            np.testing.assert_allclose(thin_bp.red_limit, red, rtol=1.e-14)
+            np.testing.assert_allclose(flat_sed.calculateFlux(thin_bp), red-blue)
+
+    # Repeat with a real bandpass.  This one is tabulated every ~5 nm.
+    bp = galsim.Bandpass('LSST_r.dat', 'nm').truncate(599, 654)
+    flux = sed.calculateFlux(bp)
+    for err in [1.e-2, 1.e-3, 1.e-4]:
+        for fast_search in [True, False]:
+            thin_bp = bp.thin(rel_err=err, fast_search=fast_search)
+            np.testing.assert_allclose(sed.calculateFlux(thin_bp), flux, rtol=err)
+
+
+@timer
 def test_zp():
     """Check that the zero points are maintained in an appropriate way when thinning, truncating."""
     # Make a bandpass and set an AB zeropoint.
