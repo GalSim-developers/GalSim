@@ -359,12 +359,15 @@ class GSObject:
     @lazy_property
     def _negative_flux(self):
         # The usual case.
-        return 0.
+        return max(-self.flux, 0.)
 
     @lazy_property
     def _flux_per_photon(self):
         # The usual case.
-        return 1.
+        if self.flux >= 0.:
+            return 1.
+        else:
+            return -1.
 
     def _calculate_flux_per_photon(self):
         # If negative_flux is overriden, then _flux_per_photon should be overridden as well
