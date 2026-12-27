@@ -103,7 +103,7 @@ namespace galsim {
         double getFlux() const { return _flux-getDelta(); }
         double getLamOverR0() const { return _lam_over_r0; }
         double getKCrit() const { return _kcrit; }
-        double maxSB() const { return _flux * _info->xValue(0.); }
+        double maxSB() const { return std::abs(_flux) * _info->xValue(0.); }
 
         void shoot(PhotonArray& photons, UniformDeviate ud) const;
 

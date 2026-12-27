@@ -175,7 +175,7 @@ namespace galsim {
 
         /// @brief Returns the true flux (may be different from the specified flux)
         double getFlux() const { return _flux; }
-        double maxSB() const { return _xnorm; }
+        double maxSB() const { return std::abs(_xnorm); }
 
         /// @brief Sersic photon shooting done by rescaling photons from appropriate `SersicInfo`
         void shoot(PhotonArray& photons, UniformDeviate ud) const;

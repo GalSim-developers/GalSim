@@ -311,7 +311,7 @@ class VonKarman(GSObject):
 
     @property
     def _max_sb(self):
-        return self._sbvk.xValue(_PositionD(0,0)._p)
+        return abs(self._sbvk.xValue(_PositionD(0,0)._p))
 
     def _xValue(self, pos):
         return self._sbvk.xValue(pos._p)

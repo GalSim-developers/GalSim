@@ -288,7 +288,7 @@ class Kolmogorov(GSObject):
 
     @property
     def _max_sb(self):
-        return self._flux * self._k0**2 * Kolmogorov._xzero
+        return abs(self._flux) * self._k0**2 * Kolmogorov._xzero
 
     def _xValue(self, pos):
         return self._sbp.xValue(pos._p)

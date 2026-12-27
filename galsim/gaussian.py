@@ -156,7 +156,7 @@ class Gaussian(GSObject):
 
     @property
     def _max_sb(self):
-        return self._norm
+        return abs(self._norm)
 
     def _xValue(self, pos):
         rsq = pos.x**2 + pos.y**2

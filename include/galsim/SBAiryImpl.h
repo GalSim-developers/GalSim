@@ -210,7 +210,7 @@ namespace galsim {
         double getFlux() const { return _flux; }
         double getLamOverD() const { return _lam_over_D; }
         double getObscuration() const { return _obscuration; }
-        double maxSB() const { return _xnorm * _info->xValue(0.); }
+        double maxSB() const { return std::abs(_xnorm) * _info->xValue(0.); }
 
         /**
          * @brief Airy photon-shooting is done numerically with `OneDimensionalDeviate` class.

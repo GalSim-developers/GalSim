@@ -102,7 +102,7 @@ namespace galsim {
     double SBKolmogorov::SBKolmogorovImpl::maxSB() const
     {
         // _info->xValue(r) is just XVAL_ZERO, defined above.
-        return _xnorm * XVAL_ZERO;
+        return std::abs(_xnorm) * XVAL_ZERO;
     }
 
     double SBKolmogorov::SBKolmogorovImpl::xValue(const Position<double>& p) const
