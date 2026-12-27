@@ -369,7 +369,7 @@ class SED:
     def check_dimensionless(self):
         """Return boolean indicating if SED is dimensionless."""
         if self.flux_type.is_equivalent(SED._dimensionless):
-            self._flux_type = '1'
+            self._flux_type = self.flux_type = '1'
             # The astropy.units.dimensionless_unscaled object isn't properly reprable.
             # So switch to using '1' in these cases.
             return True
