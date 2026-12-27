@@ -806,7 +806,7 @@ class SED:
         blue_limit = self.blue_limit * zfactor
         red_limit = self.red_limit * zfactor
 
-        return SED(self._spec, self.wave_type, self.flux_type, redshift, self.fast,
+        return SED(self._spec, self.wave_type, self._flux_type, redshift, self.fast,
                    _wave_list=wave_list, _blue_limit=blue_limit, _red_limit=red_limit)
 
     def calculateFlux(self, bandpass):
@@ -1147,6 +1147,7 @@ class SED:
                  self.fast == other.fast and
                  self.wave_type == other.wave_type and
                  self.flux_type == other.flux_type and
+                 self.flux_factor == other.flux_factor and
                  self.redshift == other.redshift and
                  self.red_limit == other.red_limit and
                  self.blue_limit == other.blue_limit and
@@ -1158,8 +1159,8 @@ class SED:
         # Cache this in case self._orig_spec or self.wave_list is long.
         if not hasattr(self, '_hash'):
             self._hash = hash(("galsim.SED", self._orig_spec, self.wave_type, self.flux_type,
-                               self.redshift, self.fast, self.blue_limit, self.red_limit,
-                               tuple(self.wave_list)))
+                               self.flux_factor, self.redshift, self.fast, self.blue_limit,
+                               self.red_limit, tuple(self.wave_list)))
         return self._hash
 
     def __repr__(self):
@@ -1265,7 +1266,7 @@ class EmissionLine(SED):
             self.fwhm,
             flux=self.flux,
             wave_type=self.wave_type,
-            flux_type=self.flux_type,
+            flux_type=self._flux_type,
             redshift=redshift,
             fast=self.fast
         )
@@ -1278,7 +1279,7 @@ class EmissionLine(SED):
                 self.fwhm,
                 flux=flux,
                 wave_type=self.wave_type,
-                flux_type=self.flux_type,
+                flux_type=self._flux_type,
                 redshift=self.redshift,
                 fast=self.fast
             )
@@ -1293,7 +1294,7 @@ class EmissionLine(SED):
                 self.fwhm,
                 flux=flux,
                 wave_type=self.wave_type,
-                flux_type=self.flux_type,
+                flux_type=self._flux_type,
                 redshift=self.redshift,
                 fast=self.fast
             )
@@ -1310,6 +1311,7 @@ class EmissionLine(SED):
                  self.flux == other.flux and
                  self.wave_type == other.wave_type and
                  self.flux_type == other.flux_type and
+                 self.flux_factor == other.flux_factor and
                  self.redshift == other.redshift))
 
     def __hash__(self):

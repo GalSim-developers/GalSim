@@ -1461,6 +1461,55 @@ def test_flux_type_calculateFlux():
         np.testing.assert_allclose(flux1, flux4)
         np.testing.assert_allclose(flux1, flux5)
 
+@timer
+def test_flux_type_units():
+    """Check that SEDs keep the scale of flux_type when it is given as an astropy unit.
+    """
+    bp = galsim.Bandpass(galsim.LookupTable([400,700], [1,1], 'linear'), wave_type='nm')
+    wave = np.linspace(100, 3000, 101)
+    spec = galsim.LookupTable(wave, np.full(101, 2.), 'linear')
+    gal = galsim.Gaussian(sigma=1)
+
+    # These are all equivalent to one of the string flux_types, up to some scale factor.
+    for flux_type, name in [
+        (units.photon / (units.s * units.cm**2 * units.AA), 'fphotons'),
+        (units.erg / (units.s * units.cm**2 * units.AA), 'flambda'),
+        (units.W / (units.m**2 * units.nm), 'flambda'),
+        (units.Jy, 'fnu'),
+        (units.Lsun / (units.Hz * units.Mpc**2), 'fnu')]:
+
+        for fast in [True, False]:
+            sed = galsim.SED(spec, 'nm', flux_type, fast=fast)
+
+            # Use astropy to get the right answer at one of the table nodes.
+            truth = (2*flux_type).to(units.photon / (units.s * units.cm**2 * units.nm),
+                                     units.spectral_density(100*units.nm)).value
+            np.testing.assert_allclose(sed(100), truth, rtol=1.e-12)
+
+            # Redshifting only changes the wavelengths.
+            for z in [0.5, 1.0]:
+                sedz = sed.atRedshift(z)
+                np.testing.assert_allclose(sedz(100*(1+z)), truth, rtol=1.e-12)
+                assert sedz == galsim.SED(spec, 'nm', flux_type, redshift=z, fast=fast)
+                np.testing.assert_allclose(sedz.atRedshift(0)(100), truth, rtol=1.e-12)
+
+            # An SED with the same numbers, but different units is not the same SED.
+            sed2 = galsim.SED(spec, 'nm', name, fast=fast)
+            check_all_diff([sed, sed2])
+            # In particular, drawImage caches the flux through the bandpass for each SED.
+            for s in [sed, sed2]:
+                im = (gal * s).drawImage(bp, nx=32, ny=32, scale=0.5)
+                np.testing.assert_allclose(im.array.sum(dtype=float), s.calculateFlux(bp),
+                                           rtol=1.e-3)
+
+        # EmissionLine has its own versions of these.
+        line = galsim.EmissionLine(500, 1, flux_type=flux_type)
+        line2 = galsim.EmissionLine(500, 1, flux_type=name)
+        assert line != line2
+        np.testing.assert_allclose((line*3)(500), line(500)*3, rtol=1.e-12)
+        np.testing.assert_allclose((line/3)(500), line(500)/3, rtol=1.e-12)
+        np.testing.assert_allclose(line.atRedshift(1)(1000), line(500), rtol=1.e-12)
+
 
 if __name__ == "__main__":
     runtests(__file__)
