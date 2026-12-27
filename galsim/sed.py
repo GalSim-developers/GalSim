@@ -364,10 +364,14 @@ class SED:
 
     def check_spectral(self):
         """Return boolean indicating if SED has units compatible with a spectral density."""
+        if isinstance(self.flux_type, str):
+            return self.flux_type != '1'
         return self.flux_type.is_equivalent(SED._fphotons, SED._spec_nm)
 
     def check_dimensionless(self):
         """Return boolean indicating if SED is dimensionless."""
+        if isinstance(self.flux_type, str):
+            return self.flux_type == '1'
         if self.flux_type.is_equivalent(SED._dimensionless):
             self._flux_type = self.flux_type = '1'
             # The astropy.units.dimensionless_unscaled object isn't properly reprable.
