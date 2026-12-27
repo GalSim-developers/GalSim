@@ -197,6 +197,27 @@ def test_shoot_signed_flux():
 
 
 @timer
+def test_shoot_negative_component():
+    """Test photon shooting a sum containing a negatively scaled component.
+    """
+    # Have a sum with a negative flux factor needs to swap the positive_flux and negative_flux
+    # for that component. Make sure this has the right total and +/- flux components.
+    g1 = galsim.Gaussian(sigma=1.)
+    g2 = galsim.Gaussian(sigma=2.)
+    obj = (g1 - 0.3 * g2) + g2
+    np.testing.assert_allclose(obj.flux, 1.7)
+    np.testing.assert_allclose(obj.positive_flux, 2.)
+    np.testing.assert_allclose(obj.negative_flux, 0.3)
+
+    # Shooting this uses some negative photons and ends up with the expected net flux of 1.7.
+    n_photons = 100000
+    photons = obj.shoot(n_photons, galsim.BaseDeviate(1234))
+    assert np.any(photons.flux < 0)
+    np.testing.assert_allclose(np.abs(photons.flux), 2.3 / n_photons)
+    np.testing.assert_allclose(photons.getTotalFlux(), 1.7, atol=0.03)
+
+
+@timer
 def test_sub_neg():
     """Test that a - b is the same as a + (-b)."""
     a = galsim.Gaussian(fwhm=1)

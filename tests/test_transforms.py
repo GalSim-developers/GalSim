@@ -513,6 +513,32 @@ def test_rescale():
 
 
 @timer
+def test_signed_flux_scaling():
+    """Test positive and negative flux magnitudes when scaling signed profiles.
+    """
+    # Use nearest interpolation for this test, so the kernel doesn't spread flux to other pixels.
+    image = galsim.ImageD(np.array([
+        [0., 0., 0.],
+        [-1., 0., 3.],
+        [0., 0., 0.],
+    ]), scale=1.)
+    base = galsim.InterpolatedImage(image, x_interpolant='nearest')
+    np.testing.assert_allclose(base.positive_flux, 3.)
+    np.testing.assert_allclose(base.negative_flux, 1.)
+
+    # Positive scaling preserves the flux signs, negative scaling exchanges them, and zero
+    # scaling removes both.
+    for factor, positive_flux, negative_flux in [(2., 6., 2.), (-2., 2., 6.), (0., 0., 0.)]:
+        # Check both scaling the original and constructing it with the desired flux.
+        scaled = base * factor
+        constructed = galsim.InterpolatedImage(image, x_interpolant='nearest', flux=2. * factor)
+        for obj in [scaled, constructed]:
+            np.testing.assert_allclose(obj.flux, 2. * factor)
+            np.testing.assert_allclose(obj.positive_flux, positive_flux)
+            np.testing.assert_allclose(obj.negative_flux, negative_flux)
+
+
+@timer
 def test_integer_shift_fft():
     """Test if shift works correctly for integer shifts using drawImage method.
     """

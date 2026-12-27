@@ -544,11 +544,17 @@ class Transformation(GSObject):
 
     @property
     def _positive_flux(self):
-        return self._flux_scaling * self._original.positive_flux
+        if self._flux_scaling >= 0.:
+            return self._flux_scaling * self._original.positive_flux
+        else:
+            return -self._flux_scaling * self._original.negative_flux
 
     @property
     def _negative_flux(self):
-        return self._flux_scaling * self._original.negative_flux
+        if self._flux_scaling >= 0.:
+            return self._flux_scaling * self._original.negative_flux
+        else:
+            return -self._flux_scaling * self._original.positive_flux
 
     @lazy_property
     def _flux_per_photon(self):
