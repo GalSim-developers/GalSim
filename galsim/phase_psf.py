@@ -1319,7 +1319,7 @@ class PhaseScreenPSF(GSObject):
         return self.aper._sky_scale(self.lam, self.scale_unit)
 
     @lazy_property
-    def _real_ii(self):
+    def _ii(self):
         if not self._finalized:
             self._prepareDraw()
         ii = InterpolatedImage(
@@ -1339,28 +1339,9 @@ class PhaseScreenPSF(GSObject):
                     "Increasing pad_factor is recommended."%(observed_stepk, specified_stepk))
         return ii
 
-    @lazy_property
-    def _dummy_ii(self):
-        # If we need self._ii before we've done _prepareDraw, then build a placeholder that has
-        # roughly the right properties. All we really need is for the stepk and maxk to be
-        # correct, so use the force_ options to set them how we want.
-        image = _Image(np.array([[self._flux]], dtype=float),
-                       _BoundsI(1, 1, 1, 1), PixelScale(1.))
-        interpolant = 'delta'  # Use delta so it doesn't contribute to stepk
-        return InterpolatedImage(
-                image, pad_factor=1.0, x_interpolant=interpolant,
-                _force_stepk=self.stepk, _force_maxk=self.maxk)
-
     @property
-    def _use_dummy_ii(self):
+    def _estimate_stepk_maxk(self):
         return not self._finalized
-
-    @property
-    def _ii(self):
-        if self._use_dummy_ii:
-            return self._dummy_ii
-        else:
-            return self._real_ii
 
     @property
     def kcrit(self):
@@ -1424,7 +1405,7 @@ class PhaseScreenPSF(GSObject):
         ret = self.__class__.__new__(self.__class__)
         ret.__dict__.update(self.__dict__)
         # Make sure we generate fresh versions of any attrs that depend on gsparams
-        for attr in ['second_kick', '_real_ii', '_dummy_ii', 'scale']:
+        for attr in ['second_kick', '_ii', 'scale']:
             ret.__dict__.pop(attr, None)
         ret._gsparams = gsparams
         ret.aper = aper
@@ -1537,8 +1518,7 @@ class PhaseScreenPSF(GSObject):
         d = self.__dict__.copy()
         # The SBProfile is picklable, but it is pretty inefficient, due to the large images being
         # written as a string.  Better to pickle the image and remake the InterpolatedImage.
-        d.pop('_dummy_ii',None)
-        d.pop('_real_ii',None)
+        d.pop('_ii',None)
         d.pop('second_kick',None)
         return d
 
@@ -1551,25 +1531,24 @@ class PhaseScreenPSF(GSObject):
     def _maxk(self):
         if self._force_maxk > 0.:
             return self._force_maxk
-        elif self._use_dummy_ii:
+        elif self._estimate_stepk_maxk:
             return self.aper._getMaxK(self.lam, self.scale_unit)
         else:
-            return self._real_ii.maxk
+            return self._ii.maxk
 
     @property
     def _stepk(self):
         if self._force_stepk > 0.:
             return self._force_stepk
-        elif self._use_dummy_ii:
+        elif self._estimate_stepk_maxk:
             return self._screen_list._getStepK(lam=self.lam, diam=self.aper.diam,
                                                obscuration=self.aper.obscuration,
                                                gsparams=self._gsparams)
         else:
-            return self._real_ii.stepk
+            return self._ii.stepk
 
     @property
     def _centroid(self):
-        self._prepareDraw()
         return self._ii.centroid
 
     @property
@@ -1598,14 +1577,22 @@ class PhaseScreenPSF(GSObject):
 
     @property
     def _max_sb(self):
-        return self._ii.max_sb
+        if self._geometric_shooting and not self._finalized:
+            # Avoid instantiating the screens for FFT drawing when setting the photon count.
+            # This doesn't need to be super accurate. Just return a conservative over-estimate
+            # of the actual max surface brightness.
+            # With M illuminated pupil pixels on an N by N grid, the maximum focal-plane
+            # complex amplitude is M, when all contributions are in phase, which is squared to
+            # get at most M^2 in one pixel. By Parseval's theorem, the total intensity is M N^2
+            # (for an unnormalized FFT). Thus the peak fraction of the flux is at most M/N^2.
+            return abs(self.flux) * np.mean(self.aper.illuminated) / self.scale**2
+        else:
+            return self._ii.max_sb
 
     def _xValue(self, pos):
-        self._prepareDraw()
         return self._ii._xValue(pos)
 
     def _kValue(self, kpos):
-        self._prepareDraw()
         return self._ii._kValue(kpos)
 
     def _drawReal(self, image, jac=None, offset=(0.,0.), flux_scaling=1.):
@@ -1613,7 +1600,6 @@ class PhaseScreenPSF(GSObject):
 
     def _shoot(self, photons, rng):
         if not self._geometric_shooting:
-            self._prepareDraw()
             return self._ii._shoot(photons, rng)
 
         if not photons.hasAllocatedPupil():
@@ -1962,7 +1948,7 @@ class OpticalPSF(PhaseScreenPSF):
                          ii_pad_factor=ii_pad_factor)
 
     # OpticalPSF always uses the actual PSF even for stepk and maxk before a draw.
-    _use_dummy_ii = False
+    _estimate_stepk_maxk = False
 
     def __str__(self):
         screen = self._screen

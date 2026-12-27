@@ -1039,7 +1039,13 @@ def test_instantiation_check():
     """
     atm1 = galsim.Atmosphere(screen_size=10.0, altitude=10, r0_500=0.2)
     psf1 = atm1.makePSF(lam=500.0, diam=1.0)
+
+    # The estimate before drawing should be at least as high as the peak of the atmospheric PSF.
+    estimated_max_sb = psf1.max_sb
     psf1.drawImage()
+    assert estimated_max_sb >= psf1.max_sb
+
+    # Shooting photons after an FFT draw should warn.
     with assert_warns(galsim.GalSimWarning):
         psf1.drawImage(method='phot', n_photons=10)
 
