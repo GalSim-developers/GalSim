@@ -36,7 +36,7 @@ from ._utilities import lazy_property, doc_inherit
 from .gsparams import GSParams
 from .phase_psf import OpticalPSF, Aperture
 from .table import _LookupTable
-from .sum import Add
+from .sum import Add, Sum
 from .errors import GalSimError, GalSimRangeError, GalSimSEDError, GalSimValueError
 from .errors import GalSimIncompatibleValuesError, GalSimNotImplementedError, galsim_warn
 from .photon_array import WavelengthSampler, PhotonArray, PhotonOp, ScaleFlux
@@ -2363,6 +2363,15 @@ class ChromaticSum(ChromaticObject):
                 raise TypeError("Single input argument must be a GSObject, a ChromaticObject,"
                                 " or list of them.")
         # else args is already the list of objects
+
+        # Consolidate args for Sums of Sums...
+        new_args = []
+        for obj in args:
+            if isinstance(obj, (Sum, ChromaticSum)):
+                new_args.extend(obj.obj_list)
+            else:
+                new_args.append(obj)
+        args = new_args
 
         # Figure out what gsparams to use
         if gsparams is None:

@@ -3129,12 +3129,16 @@ def test_ne():
             galsim.ChromaticSum(cgal3, cgal2),
             galsim.ChromaticSum(cgal2, cgal1),  # Not! commutative.
             galsim.ChromaticSum(galsim.ChromaticSum(cgal1, cgal2), cgal2),
-            galsim.ChromaticSum(cgal1, galsim.ChromaticSum(cgal2, cgal2)),  # Not! associative.
             galsim.ChromaticSum(cgal1, gsparams=gsp),
             galsim.ChromaticSum(cgal1, gsparams=gsp, propagate_gsparams=False),
             galsim.ChromaticSum(cgal3).withGSParams(gsp),
             galsim.ChromaticSum(cgal3, propagate_gsparams=False).withGSParams(gsp)]
     check_all_diff(gals)
+
+    # ChromaticSum flattens nested sums, so grouping doesn't affect equality.
+    flat = galsim.ChromaticSum(cgal1, cgal2, cgal2)
+    assert (cgal1 + cgal2) + cgal2 == flat
+    assert cgal1 + (cgal2 + cgal2) == flat
 
     # ChromaticConvolution.  Params are objs to convolve and potentially gsparams.
     # The following should test unequal
