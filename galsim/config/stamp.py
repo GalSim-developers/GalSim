@@ -1181,7 +1181,7 @@ class StampBuilder:
             min_flux_frac = ParseValue(config, 'min_flux_frac', base, float)[0]
             logger.debug('obj %d: flux_frac = %f', base.get('obj_num',0),
                          measured_flux / expected_flux)
-            if measured_flux < min_flux_frac * expected_flux:
+            if measured_flux / expected_flux < min_flux_frac:
                 logger.warning('Object %d: Measured flux = %f < %s * %f.',
                                base.get('obj_num',0), measured_flux, min_flux_frac, expected_flux)
                 return True
