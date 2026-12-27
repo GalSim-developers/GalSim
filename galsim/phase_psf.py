@@ -1523,10 +1523,14 @@ class PhaseScreenPSF(GSObject):
 
     @property
     def _maxk(self):
+        if self._force_maxk > 0.:
+            return self._force_maxk
         return self._ii.maxk
 
     @property
     def _stepk(self):
+        if self._force_stepk > 0.:
+            return self._force_stepk
         return self._ii.stepk
 
     @property
