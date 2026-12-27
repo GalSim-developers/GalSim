@@ -487,6 +487,10 @@ def test_draw_methods():
             im1.array, im4.array, 6,
             "obj.drawImage(real_space) differs from obj.drawImage")
 
+    # Negating the flux should negate the image even when auto uses real-space convolution.
+    neg = (-obj).drawImage(image=im1.copy())
+    np.testing.assert_array_equal(neg.array, -im1.array)
+
     # fft should be similar, but not precisely equal.
     with assert_warns(galsim.GalSimWarning):
         # This emits a warning about convolving two things with hard edges.

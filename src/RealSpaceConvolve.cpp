@@ -364,7 +364,7 @@ namespace galsim {
 
         double result = integ::int2d(conv, xreg, yreg,
                                      gsparams.realspace_relerr,
-                                     gsparams.realspace_abserr * flux);
+                                     gsparams.realspace_abserr * std::abs(flux));
 
 #ifdef TIMING
         gettimeofday(&tp,0);
