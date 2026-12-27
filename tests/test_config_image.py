@@ -375,8 +375,8 @@ def test_phot():
 
     # Using this much extra noise with a sky noise variance of 50 cuts the number of photons
     # approximately in half.
-    print('N,g without extra_noise: ',gal._calculate_nphotons(0, False, 0, None))
-    print('N,g with extra_noise: ',gal._calculate_nphotons(0, False, 5, None))
+    print('N,g without extra_noise: ',gal._calculate_nphotons(0, False, 0, None, maxN=None))
+    print('N,g with extra_noise: ',gal._calculate_nphotons(0, False, 5, None, maxN=None))
     config['image']['noise'] = { 'type' : 'Gaussian', 'variance' : 50 }
     ud.seed(first_seed + 1)
     im4a = gal.drawImage(scale=1, method='phot', max_extra_noise=5, rng=ud, poisson_flux=True)

@@ -2053,7 +2053,15 @@ class GSObject:
         self._drawKImage(kimage)
         return self.drawFFT_finish(image, kimage, wrap_size, add_to_image)
 
-    def _calculate_nphotons(self, n_photons, poisson_flux, max_extra_noise, rng):
+    @staticmethod
+    def _check_photon_count(n_photons, maxN):
+        # The x, y and flux arrays alone use 24 bytes per photon.
+        if maxN is None and n_photons > 100_000_000:
+            galsim_warn(f"The automatic photon count is {n_photons:,}. "
+                        "This may exhaust available memory. Set n_photons explicitly "
+                        "or, when drawing an image, use maxN to limit the batch size.")
+
+    def _calculate_nphotons(self, n_photons, poisson_flux, max_extra_noise, rng, *, maxN):
         """Calculate how many photons to shoot and what flux_ratio (called g) each one should
         have in order to produce an image with the right S/N and total flux.
 
@@ -2119,6 +2127,7 @@ class GSObject:
                 n_photons = self.positive_flux + self.negative_flux
                 galsim_warn("Positive and negative flux cancel. Using the total absolute flux "
                             "for the photon count. Set n_photons explicitly for this profile.")
+                self._check_photon_count(int(n_photons + 0.5), maxN)
             # If the user requested an explicit n_photons, respect that, even if that means
             # all photons will have 0 flux. Note - they may not if this is a sum of two
             # components whose flux contributions cancel.
@@ -2163,6 +2172,7 @@ class GSObject:
                 gfactor = 1. + max_extra_noise / abs(self.max_sb)
                 n_photons /= gfactor
                 g *= gfactor
+            self._check_photon_count(n_photons, maxN)
 
         # Make n_photons an integer.
         iN = int(n_photons + 0.5)
@@ -2248,7 +2258,7 @@ class GSObject:
                     "Warning: drawImage for object with flux == 1, area == 1, and "
                     "exptime == 1, but n_photons == 0.  This will only shoot a single photon.")
 
-        Ntot, g = self._calculate_nphotons(n_photons, poisson_flux, max_extra_noise, rng)
+        Ntot, g = self._calculate_nphotons(n_photons, poisson_flux, max_extra_noise, rng, maxN=None)
 
         try:
             photons = self.shoot(Ntot, rng)
@@ -2366,7 +2376,7 @@ class GSObject:
         elif not isinstance(sensor, Sensor):
             raise TypeError("The sensor provided is not a Sensor instance")
 
-        Ntot, g = self._calculate_nphotons(n_photons, poisson_flux, max_extra_noise, rng)
+        Ntot, g = self._calculate_nphotons(n_photons, poisson_flux, max_extra_noise, rng, maxN=maxN)
 
         if gain != 1.:
             g /= gain
