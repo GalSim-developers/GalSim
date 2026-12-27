@@ -1320,6 +1320,8 @@ class PhaseScreenPSF(GSObject):
 
     @lazy_property
     def _real_ii(self):
+        if not self._finalized:
+            self._prepareDraw()
         ii = InterpolatedImage(
                 self._img, x_interpolant=self.interpolant,
                 _force_stepk=self._force_stepk, _force_maxk=self._force_maxk,
@@ -1342,29 +1344,23 @@ class PhaseScreenPSF(GSObject):
         # If we need self._ii before we've done _prepareDraw, then build a placeholder that has
         # roughly the right properties. All we really need is for the stepk and maxk to be
         # correct, so use the force_ options to set them how we want.
-        if self._force_stepk > 0.:
-            stepk = self._force_stepk
-        else:
-            stepk = self._screen_list._getStepK(lam=self.lam, diam=self.aper.diam,
-                                                obscuration=self.aper.obscuration,
-                                                gsparams=self._gsparams)
-        if self._force_maxk > 0.:
-            maxk = self._force_maxk
-        else:
-            maxk = self.aper._getMaxK(self.lam, self.scale_unit)
         image = _Image(np.array([[self._flux]], dtype=float),
                        _BoundsI(1, 1, 1, 1), PixelScale(1.))
         interpolant = 'delta'  # Use delta so it doesn't contribute to stepk
         return InterpolatedImage(
                 image, pad_factor=1.0, x_interpolant=interpolant,
-                _force_stepk=stepk, _force_maxk=maxk)
+                _force_stepk=self.stepk, _force_maxk=self.maxk)
+
+    @property
+    def _use_dummy_ii(self):
+        return not self._finalized
 
     @property
     def _ii(self):
-        if self._finalized:
-            return self._real_ii
-        else:
+        if self._use_dummy_ii:
             return self._dummy_ii
+        else:
+            return self._real_ii
 
     @property
     def kcrit(self):
@@ -1555,13 +1551,21 @@ class PhaseScreenPSF(GSObject):
     def _maxk(self):
         if self._force_maxk > 0.:
             return self._force_maxk
-        return self._ii.maxk
+        elif self._use_dummy_ii:
+            return self.aper._getMaxK(self.lam, self.scale_unit)
+        else:
+            return self._real_ii.maxk
 
     @property
     def _stepk(self):
         if self._force_stepk > 0.:
             return self._force_stepk
-        return self._ii.stepk
+        elif self._use_dummy_ii:
+            return self._screen_list._getStepK(lam=self.lam, diam=self.aper.diam,
+                                               obscuration=self.aper.obscuration,
+                                               gsparams=self._gsparams)
+        else:
+            return self._real_ii.stepk
 
     @property
     def _centroid(self):
@@ -1957,12 +1961,8 @@ class OpticalPSF(PhaseScreenPSF):
                          _force_stepk=_force_stepk, _force_maxk=_force_maxk,
                          ii_pad_factor=ii_pad_factor)
 
-    @property
-    def _ii(self):
-        # OpticalPSF has always used the actual PSF even for stepk and maxk before a draw.
-        if not self._finalized:
-            self._prepareDraw()
-        return self._real_ii
+    # OpticalPSF always uses the actual PSF even for stepk and maxk before a draw.
+    _use_dummy_ii = False
 
     def __str__(self):
         screen = self._screen
