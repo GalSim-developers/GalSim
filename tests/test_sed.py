@@ -1510,6 +1510,14 @@ def test_flux_type_units():
         np.testing.assert_allclose((line/3)(500), line(500)/3, rtol=1.e-12)
         np.testing.assert_allclose(line.atRedshift(1)(1000), line(500), rtol=1.e-12)
 
+    # Dimensionless units are equivalent to '1'.
+    for flux_type in [units.dimensionless_unscaled, units.percent]:
+        sed = galsim.SED(spec, 'nm', flux_type)
+        sed1 = galsim.SED(spec, 'nm', flux_type, redshift=1)
+        np.testing.assert_allclose(sed.atRedshift(1)(200), sed(100), rtol=1.e-12)
+        assert sed.atRedshift(1) == sed1
+        assert hash(sed.atRedshift(1)) == hash(sed1)
+
 
 if __name__ == "__main__":
     runtests(__file__)
