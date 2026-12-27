@@ -477,7 +477,10 @@ class ChromaticObject:
         # WavelengthSampler as the first op in the list (if one isn't already present).
         if (kwargs.get('photon_ops', None)
             and not any([isinstance(p,WavelengthSampler) for p in kwargs['photon_ops']])):
-            wave_sampler = WavelengthSampler(self.sed, bandpass)
+            # A negative source still needs a positive wavelength density. The profile
+            # being drawn already carries the sign.
+            wave_sampler = WavelengthSampler(self.sed if prof0.flux > 0 else -1 * self.sed,
+                                             bandpass)
             kwargs['photon_ops'] = [wave_sampler] + kwargs['photon_ops']
 
         if self.separable:
@@ -2484,19 +2487,22 @@ class ChromaticSum(ChromaticObject):
 
     def _shoot(self, photons, rng):
         w = photons.wavelength
+        n = len(self._obj_list)
 
-        # We probabilistically choose a component for each photon based on the
-        # relative flux density of that component for the given wavelength.
-        comp_flux = np.array([obj.sed(w) for obj in self._obj_list])
+        # Choose components by absolute flux density at each photon's wavelength.
+        comp_flux = np.abs([obj.sed(w) for obj in self._obj_list])
         total_flux = np.sum(comp_flux, axis=0)
 
+        # At any wavelengths where all components have zero flux density (i.e. total_flux==0),
+        # give them each equal probability 1/n.
+        comp_flux[:, total_flux == 0] = 1
+        total_flux[total_flux == 0] = n
         prob = comp_flux / total_flux
         cdf = np.cumsum(prob, axis=0)
 
         u = np.empty(len(photons))
         UniformDeviate(rng).generate(u)
         use_k = np.sum((u >= cdf), axis=0)
-        n = len(self._obj_list)
         use_k[use_k==n] = n-1  # This shouldn't be possible, but maybe with numerical rounding...
 
         # Draw photons from the components.
@@ -2508,6 +2514,12 @@ class ChromaticSum(ChromaticObject):
             temp = PhotonArray(this_n)
             temp._copyFrom(photons, slice(None), use, do_xy=False, do_flux=False)
             obj._shoot(temp, rng)
+            # Update the flux normalization to the flux of the whole batch rather than each
+            # component individually as they currently are.
+            # The components are currently normalized based on the realized count = this_n.
+            # We instead want them normalized by the total number of photons, accounting
+            # for the probability of selecting this component at each photon's wavelength.
+            temp.flux *= this_n / (len(photons) * prob[kk, use])
             photons._copyFrom(temp, use, slice(None))
 
     def drawImage(self, bandpass, image=None, integrator='quadratic', **kwargs):
@@ -2565,18 +2577,23 @@ class ChromaticSum(ChromaticObject):
         else:
             # If n_photons is specified, need some special handling here.
             rng = BaseDeviate(kwargs.get('rng', None))
-            total_flux = self.calculateFlux(bandpass)
+            fluxes = [obj.calculateFlux(bandpass) for obj in self.obj_list]
+            total_abs_flux = sum(abs(f) for f in fluxes)
             remaining_nphot = n_photons
-            remaining_flux = total_flux
-            if kwargs.pop('poisson_flux',False):
-                pd = PoissonDeviate(rng, total_flux)
-                flux_ratio = pd() / total_flux
+            remaining_flux = total_abs_flux
+            net_flux = abs(sum(fluxes))
+            if kwargs.pop('poisson_flux',False) and net_flux > 0:
+                # As in GSObject._calculate_nphotons, account for the variance
+                # already supplied by randomly selecting positive and negative photons.
+                mean = net_flux * (net_flux / total_abs_flux)**2
+                pd = PoissonDeviate(rng, mean)
+                flux_ratio = (pd() - mean + net_flux) / net_flux
             else:
                 flux_ratio = 1
             added_flux = 0
             first = True
             for i, obj in enumerate(self.obj_list):
-                this_flux = obj.calculateFlux(bandpass)
+                this_flux = abs(fluxes[i])
                 if i == len(self.obj_list)-1:
                     this_nphot = remaining_nphot
                 else:
@@ -2586,7 +2603,7 @@ class ChromaticSum(ChromaticObject):
                     remaining_flux -= this_flux
                 # Get the flux right based on the actual draw and possibly poisson_flux.
                 if this_nphot > 0:
-                    obj *= (this_nphot * total_flux) / (n_photons * this_flux) * flux_ratio
+                    obj *= (this_nphot * total_abs_flux) / (n_photons * this_flux) * flux_ratio
                     image = obj.drawImage(bandpass, image=image, add_to_image=add_to_image,
                                           n_photons=this_nphot, poisson_flux=False, **kwargs)
                     added_flux += image.added_flux
