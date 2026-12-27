@@ -1268,8 +1268,9 @@ class EmissionLine(SED):
         # Some operations can turn a 0 into 1.e-15, which can lead to large errors
         # when integrating from w+fwhm to max_wave.  So add a second set of 0's at
         # w +- 2*fwhm to make sure it's exactly 0 for most of the range.
+        # Start just above zero since converting fnu to photon flux divides by wavelength.
         spec = LookupTable(
-            [0.0, w-2*fwhm, w-fwhm, w, w+fwhm, w+2*fwhm, max_wave*wave_factor],
+            [1.e-300, w-2*fwhm, w-fwhm, w, w+fwhm, w+2*fwhm, max_wave*wave_factor],
             [0, 0, 0, flux/fwhm, 0, 0, 0],
             interpolant='linear'
         )
