@@ -201,14 +201,21 @@ class Bandpass:
             self.wave_list = self.wave_list[np.logical_and(self.wave_list >= self.blue_limit,
                                                            self.wave_list <= self.red_limit) ]
             # Make sure that blue_limit and red_limit are part of wave_list.
-            if self.red_limit not in self.wave_list:
-                np.append(self.wave_list, self.red_limit)
-            if self.blue_limit not in self.wave_list:
-                np.insert(self.wave_list, 0, self.blue_limit)
+            self.wave_list = self._add_limits(self.wave_list, self.blue_limit, self.red_limit)
         else:
             self.wave_list = np.array([], dtype=float)
 
         self._setup_func()
+
+    @staticmethod
+    def _add_limits(wave_list, blue_limit, red_limit):
+        # Return wave_list with blue_limit and red_limit added if they aren't already there.
+        # Assumes wave_list is sorted and entirely within the limits.
+        if red_limit not in wave_list:
+            wave_list = np.append(wave_list, red_limit)
+        if blue_limit not in wave_list:
+            wave_list = np.insert(wave_list, 0, blue_limit)
+        return wave_list
 
     def _setup_func(self):
         if self.wave_factor == 1.:
@@ -531,6 +538,7 @@ class Bandpass:
                 red_limit = min([np.max(wave[w]), red_limit])
             wave_list = wave_list[np.logical_and(wave_list >= blue_limit,
                                                  wave_list <= red_limit) ]
+            wave_list = self._add_limits(wave_list, blue_limit, red_limit)
         elif relative_throughput is not None:
             raise GalSimIncompatibleValuesError(
                 "Can only truncate with relative_throughput argument if throughput is "
