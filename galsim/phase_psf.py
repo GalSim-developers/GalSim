@@ -1479,24 +1479,54 @@ class PhaseScreenPSF(GSObject):
         # Trigger delayed computation of all pending PSFs.
         self._screen_list._prepareDraw()
 
-    def _step(self):
-        """Compute the current instantaneous PSF and add it to the developing integrated PSF."""
+    def buildComplexPupil(self):
+        """Return the instantaneous complex pupil field at this PSF's field angle.
+
+        For time-dependent screens, this uses each screen's current internal time, as in
+        `PhaseScreenList.wavefront` with t=None. The field has unit amplitude where
+        the aperture is illuminated and zero elsewhere.
+
+        Returns:
+            A complex128 NumPy array of shape ``(self.aper.npix, self.aper.npix)``.
+        """
         u = self.aper.u_illuminated
         v = self.aper.v_illuminated
         # This is where I need to make sure the screens are instantiated for FFT.
         self._screen_list.instantiate(check='FFT')
         wf = self._screen_list._wavefront(u, v, None, self.theta)
-        expwf = np.exp((2j*np.pi/self.lam) * wf)
-        expwf_grid = np.zeros_like(self.aper.illuminated, dtype=np.complex128)
-        expwf_grid[self.aper.illuminated] = expwf
+        pupil = np.zeros_like(self.aper.illuminated, dtype=np.complex128)
+        pupil[self.aper.illuminated] = np.exp((2j*np.pi/self.lam) * wf)
+        return pupil
+
+    def calculateFocalField(self, pupil):
+        """Propagate a pupil field to the focal plane using this PSF's FFT convention.
+
+        For example, to construct a normalized instantaneous intensity image::
+
+            amplitude = psf.calculateFocalField(psf.buildComplexPupil())
+            power = np.abs(amplitude)**2
+            image = galsim.Image(power * (psf.flux / power.sum()), scale=psf.scale)
+
+        Parameters:
+            pupil:  A complex NumPy array on the grid of `buildComplexPupil`.
+
+        Returns:
+            A complex128 NumPy array of focal amplitudes.
+        """
+        if pupil.shape != self.aper.illuminated.shape:
+            raise GalSimValueError("Expected an array on the aperture grid.", pupil.shape)
         # Note fft is '-' and ifft is '+' below
         if self._fft_sign == '+':
-            ftexpwf = fft.ifft2(expwf_grid, shift_in=True, shift_out=True)
+            return fft.ifft2(pupil, shift_in=True, shift_out=True)
         else:
-            ftexpwf = fft.fft2(expwf_grid, shift_in=True, shift_out=True)
+            return fft.fft2(pupil, shift_in=True, shift_out=True)
+
+    def _step(self):
+        """Compute the current instantaneous PSF and add it to the developing integrated PSF."""
+        amplitude = self.calculateFocalField(self.buildComplexPupil())
         if self._img is None:
             self._img = np.zeros(self.aper.illuminated.shape, dtype=np.float64)
-        self._img += np.abs(ftexpwf)**2
+        self._img += np.abs(amplitude)**2
         self._bar.update()
 
     def _finalize(self):

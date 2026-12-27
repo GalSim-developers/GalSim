@@ -107,10 +107,20 @@ def test_OpticalPSF_flux(run_slow):
 
     with assert_raises(galsim.GalSimValueError):
         galsim.OpticalPSF(lam_over_diam=lods[0], fft_sign=0)
-    psf = galsim.OpticalPSF(lam_over_diam=lods[0])
-    assert psf.fft_sign == '+'
-    psf = galsim.OpticalPSF(lam_over_diam=lods[0], fft_sign='-')
-    assert psf.fft_sign == '-'
+
+    # Coma makes the two FFT signs distinguishable. Compare the complex fields to NumPy.
+    default = galsim.OpticalPSF(lam_over_diam=lods[0], coma1=0.04)
+    minus = galsim.OpticalPSF(lam_over_diam=lods[0], coma1=0.04, fft_sign='-')
+    assert default.fft_sign == '+'
+    assert minus.fft_sign == '-'
+    for psf, transform in [(default, np.fft.ifft2), (minus, np.fft.fft2)]:
+        pupil = psf.buildComplexPupil()
+        expected = np.fft.fftshift(transform(np.fft.ifftshift(pupil)))
+        np.testing.assert_allclose(psf.calculateFocalField(pupil), expected,
+                                   atol=1.e-13*np.max(np.abs(expected)))
+
+    # The pupil array needs to have the same shape as the aperture.
+    assert_raises(ValueError, default.calculateFocalField, pupil[:-2])
 
 
 @timer

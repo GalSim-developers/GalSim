@@ -377,6 +377,11 @@ def test_phase_psf_reset():
     # Verify that atmosphere did advance
     assert not np.all(wf1 == wf3)
 
+    # The pupil uses the current wavefront at t=1, with zero field outside the aperture.
+    psf = galsim.PhaseScreenPSF(atm, lam=500., aper=aper, theta=theta0)
+    expected = aper.illuminated * np.exp(2j*np.pi*wf4/psf.lam)
+    np.testing.assert_allclose(psf.buildComplexPupil(), expected)
+
     # Now verify that reset brings back original atmosphere
     atm._reset()
     wf3 = atm._wavefront(aper.u, aper.v, None, theta0)
