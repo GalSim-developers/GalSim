@@ -45,6 +45,9 @@ def test_hlr():
     np.testing.assert_almost_equal(test_hlr/g1.half_light_radius, 1.0, decimal=1,
                                    err_msg="Gaussian.calculateHLR() is not accurate.")
 
+    # Negating a profile gives the same estimate.
+    np.testing.assert_allclose((-g2).calculateHLR(), test_hlr, atol=1.e-15)
+
     # The default scale is only accurate to around 1 dp.  Using scale = 0.1 is accurate to 3 dp.
     # Note: Nyquist scale is about 4.23 for this profile.
     test_hlr = g2.calculateHLR(scale=0.1)
@@ -124,6 +127,9 @@ def test_hlr():
     print('ratio - 1 = ',test_hlr/e1.half_light_radius-1)
     np.testing.assert_almost_equal(test_hlr/e1.half_light_radius, 1.0, decimal=3,
                                    err_msg="image.calculateHLR is not accurate.")
+
+    # Negating an image gives the same estimate.
+    np.testing.assert_allclose((-im).calculateHLR(), test_hlr, atol=1.e-15)
 
     # Check that a non-square image works correctly.  Also, not centered anywhere in particular.
     bounds = galsim.BoundsI(-1234, -1234+2048, 8234, 8234+2099)
@@ -297,6 +303,9 @@ def test_fwhm():
     np.testing.assert_almost_equal(test_fwhm/g1.fwhm, 1.0, decimal=3,
                                    err_msg="Gaussian.calculateFWHM() is not accurate.")
 
+    # Negating a profile gives the same estimate.
+    np.testing.assert_allclose((-g2).calculateFWHM(), test_fwhm)
+
     # The default scale already accurate to around 3 dp.  Using scale = 0.1 is accurate to 8 dp.
     test_fwhm = g2.calculateFWHM(scale=0.1)
     print('g2.calculateFWHM(scale=0.1) = ',test_fwhm)
@@ -357,6 +366,10 @@ def test_fwhm():
     print('ratio - 1 = ',test_fwhm/e1_fwhm-1)
     np.testing.assert_almost_equal(test_fwhm/e1_fwhm, 1.0, decimal=6,
                                    err_msg="image.calculateFWHM is not accurate.")
+
+    # Negating an image gives the same estimate.
+    np.testing.assert_allclose((-im).calculateFWHM(Imax=-e1.xValue(0,0)), test_fwhm)
+    np.testing.assert_allclose((-im).calculateFWHM(), im.calculateFWHM())
 
     # Check that a non-square image works correctly.  Also, not centered anywhere in particular.
     bounds = galsim.BoundsI(-1234, -1234+size*2, 8234, 8234+size)
