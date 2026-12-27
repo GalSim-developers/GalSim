@@ -2115,6 +2115,10 @@ class GSObject:
 
         flux = self.flux
         if flux == 0.0:
+            if n_photons == 0 and self.positive_flux > 0:
+                n_photons = self.positive_flux + self.negative_flux
+                galsim_warn("Positive and negative flux cancel. Using the total absolute flux "
+                            "for the photon count. Set n_photons explicitly for this profile.")
             # If the user requested an explicit n_photons, respect that, even if that means
             # all photons will have 0 flux. Note - they may not if this is a sum of two
             # components whose flux contributions cancel.

@@ -239,6 +239,14 @@ def test_shoot_zero_net_flux():
     np.testing.assert_allclose(photons.flux[photons.x < 0].sum(), 1., atol=0.02)
     np.testing.assert_allclose(photons.flux[photons.x > 0].sum(), -1., atol=0.02)
 
+    # Without an explicit count, warn and use the total absolute flux for the photon count.
+    with assert_warns(galsim.GalSimWarning):
+        image = (1000 * obj).drawImage(method='phot', nx=61, ny=41, scale=0.1,
+                                       rng=galsim.BaseDeviate(1234), save_photons=True)
+    assert len(image.photons) == 2000
+    np.testing.assert_allclose(image.array[:, :30].sum(), 1000, rtol=0.1)
+    np.testing.assert_allclose(image.array[:, 31:].sum(), -1000, rtol=0.1)
+
     # If both profiles have zero flux, shooting a set number of photons should still
     # respect the requested number of photons. But all photons will have zero flux.
     obj = galsim.Gaussian(sigma=1., flux=0.) + galsim.Gaussian(sigma=2., flux=0.)
