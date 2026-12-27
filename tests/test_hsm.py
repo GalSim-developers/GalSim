@@ -1034,5 +1034,28 @@ def test_negative_stepstride():
     assert np.isclose(result1.moments_sigma, result4.moments_sigma)
 
 
+@timer
+def test_circular_psf():
+    """Check shear estimators do not divide 0/0 when the PSF is circular."""
+    g1, g2 = 0.2, 0.1
+    total_shear = math.hypot(g1, g2)
+    conv = math.tanh(2.0 * math.atanh(total_shear)) / total_shear
+    e1_exp = g1 * conv
+    e2_exp = g2 * conv
+
+    gal = galsim.Gaussian(flux=1.0, sigma=1.0).shear(g1=g1, g2=g2)
+    psf = galsim.Gaussian(flux=1.0, sigma=1.0)
+    final = galsim.Convolve([gal, psf])
+    gal_im = final.drawImage(nx=129, ny=129, scale=0.2, method='no_pixel')
+    psf_im = psf.drawImage(nx=129, ny=129, scale=0.2, method='no_pixel')
+
+    for est in ('BJ', 'LINEAR', 'REGAUSS'):
+        res = galsim.hsm.EstimateShear(gal_im, psf_im, shear_est=est)
+        assert np.isfinite(res.corrected_e1)
+        assert np.isfinite(res.corrected_e2)
+        np.testing.assert_almost_equal(res.corrected_e1, e1_exp, decimal=decimal_shape)
+        np.testing.assert_almost_equal(res.corrected_e2, e2_exp, decimal=decimal_shape)
+
+
 if __name__ == "__main__":
     runtests(__file__)
