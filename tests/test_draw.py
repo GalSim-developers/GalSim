@@ -1094,6 +1094,8 @@ def test_shoot():
     in various places.  Here we test other aspects of photon shooting that are not fully
     covered by these other tests.
     """
+    import warnings
+
     # This test comes from a bug report by Jim Chiang on issue #866.  There was a rounding
     # problem when the number of photons to shoot came out to 100,000 + 1.  It did the first
     # 100,000 and then was left with 1, but rounding errors (since it is a double, not an int)
@@ -1138,6 +1140,15 @@ def test_shoot():
     psf.drawImage(method='phot', n_photons=1)
     psf.drawPhot(image4, n_photons=1)
     psf.makePhot(n_photons=1)
+
+    # A large automatic photon count should warn before allocating the photon array.
+    bright = psf.withFlux(100_000_001)
+    with warnings.catch_warnings():
+        warnings.simplefilter('error', galsim.GalSimWarning)
+        with assert_raises(galsim.GalSimWarning):
+            bright.makePhot(poisson_flux=False)
+        with assert_raises(galsim.GalSimWarning):
+            bright.drawImage(method='phot', poisson_flux=False)
 
     # Check negative flux shooting with poisson_flux=True
     # The do_shoot test in galsim_test_helpers checks negative flux with a fixed number of photons.
