@@ -60,8 +60,14 @@ namespace galsim {
         double getFlux() const { return _adaptee.getFlux() * _fluxScaling; }
         double maxSB() const { return _adaptee.maxSB() * _ampScaling; }
 
-        double getPositiveFlux() const { return _adaptee.getPositiveFlux() * _fluxScaling; }
-        double getNegativeFlux() const { return _adaptee.getNegativeFlux() * _fluxScaling; }
+        double getPositiveFlux() const {
+            return _fluxScaling >= 0. ? _adaptee.getPositiveFlux() * _fluxScaling :
+                -_adaptee.getNegativeFlux() * _fluxScaling;
+        }
+        double getNegativeFlux() const {
+            return _fluxScaling >= 0. ? _adaptee.getNegativeFlux() * _fluxScaling :
+                -_adaptee.getPositiveFlux() * _fluxScaling;
+        }
 
         /**
          * @brief Shoot photons through this SBTransform.
