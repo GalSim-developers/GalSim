@@ -1518,6 +1518,14 @@ def test_flux_type_units():
         assert sed.atRedshift(1) == sed1
         assert hash(sed.atRedshift(1)) == hash(sed1)
 
+    # The unit checks also work after construction, when flux_type may have become a string.
+    for flux_type in ['1', units.dimensionless_unscaled, units.percent]:
+        sed = galsim.SED(spec, 'nm', flux_type)
+        assert sed.check_dimensionless() and not sed.check_spectral()
+    for flux_type in ['fphotons', 'flambda', 'fnu', units.Jy, units.W / (units.m**2 * units.nm)]:
+        sed = galsim.SED(spec, 'nm', flux_type)
+        assert sed.check_spectral() and not sed.check_dimensionless()
+
 
 if __name__ == "__main__":
     runtests(__file__)
