@@ -2115,7 +2115,10 @@ class GSObject:
 
         flux = self.flux
         if flux == 0.0:
-            return 0, 1.0
+            # If the user requested an explicit n_photons, respect that, even if that means
+            # all photons will have 0 flux. Note - they may not if this is a sum of two
+            # components whose flux contributions cancel.
+            return int(n_photons + 0.5), 1.0
 
         # The _flux_per_photon property is (1-2eta)
         # This factor will already be accounted for by the shoot function, so don't include

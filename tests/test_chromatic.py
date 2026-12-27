@@ -980,6 +980,18 @@ def test_ChromaticSum_signed_photons():
     assert np.all(image.photons.wavelength >= 2 * bp.blue_limit)
     assert np.all(image.photons.wavelength <= 2 * bp.red_limit)
 
+    # Also check this with two canceling achromatic profiles, which hits some different pathways.
+    difference = g.shift(-2, 0) - g
+    psf = galsim.ChromaticSum(difference, g.shift(2, 0) * flat)
+    obj = galsim.Convolve(galsim.DeltaFunction() * sed, psf)
+    image = obj.drawImage(bp, nx=81, ny=41, scale=0.1, method='phot', n_photons=n,
+                          poisson_flux=False, rng=rng, save_photons=True)
+    assert len(image.photons) == n
+    np.testing.assert_allclose(abs(image.photons.flux), 3000./n)
+    np.testing.assert_allclose(image.array[:, :30].sum(), 1000, rtol=0.02)
+    np.testing.assert_allclose(image.array[:, 30:51].sum(), -1000, rtol=0.02)
+    np.testing.assert_allclose(image.array[:, 51:].sum(), 1000, rtol=0.02)
+
 
 @timer
 def test_ChromaticConvolution_of_ChromaticConvolution():

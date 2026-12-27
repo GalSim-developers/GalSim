@@ -227,6 +227,27 @@ def test_shoot_negative_component():
 
 
 @timer
+def test_shoot_zero_net_flux():
+    """Check explicit photon counts for profiles with cancelling fluxes.
+    """
+    # Two separated components with opposite flux should render as + and - profiles.
+    g = galsim.Gaussian(sigma=0.1)
+    obj = g.shift(-1, 0) - g.shift(1, 0)
+    n = 100000
+    photons = obj.makePhot(n_photons=n, rng=galsim.BaseDeviate(1234), poisson_flux=False)
+    assert len(photons) == n
+    np.testing.assert_allclose(photons.flux[photons.x < 0].sum(), 1., atol=0.02)
+    np.testing.assert_allclose(photons.flux[photons.x > 0].sum(), -1., atol=0.02)
+
+    # If both profiles have zero flux, shooting a set number of photons should still
+    # respect the requested number of photons. But all photons will have zero flux.
+    obj = galsim.Gaussian(sigma=1., flux=0.) + galsim.Gaussian(sigma=2., flux=0.)
+    for photons in (obj.shoot(n), obj.makePhot(n_photons=n)):
+        assert len(photons) == n
+        np.testing.assert_array_equal(photons.flux, 0.)
+
+
+@timer
 def test_sub_neg():
     """Test that a - b is the same as a + (-b)."""
     a = galsim.Gaussian(fwhm=1)

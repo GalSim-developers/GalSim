@@ -2615,7 +2615,13 @@ class ChromaticSum(ChromaticObject):
         n = len(self._obj_list)
 
         # Choose components by absolute flux density at each photon's wavelength.
-        comp_flux = np.abs([obj.sed(w) for obj in self._obj_list])
+        comp_flux = np.empty((n, len(photons)))
+        for k, obj in enumerate(self._obj_list):
+            if isinstance(obj, GSObject):
+                # If this is really a GSObject, the equivalent to abs(sed) is pos+neg flux.
+                comp_flux[k] = obj.positive_flux + obj.negative_flux
+            else:
+                comp_flux[k] = np.abs(obj.sed(w))
         total_flux = np.sum(comp_flux, axis=0)
 
         # At any wavelengths where all components have zero flux density (i.e. total_flux==0),
