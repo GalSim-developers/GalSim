@@ -216,6 +216,15 @@ def test_shoot_negative_component():
     np.testing.assert_allclose(np.abs(photons.flux), 2.3 / n_photons)
     np.testing.assert_allclose(photons.getTotalFlux(), 1.7, atol=0.03)
 
+    # A constructor-supplied negative flux must behave like negative scaling above.
+    obj = g1 + galsim.Gaussian(sigma=2., flux=-0.3) + g2
+    np.testing.assert_allclose(obj.positive_flux, 2.)
+    np.testing.assert_allclose(obj.negative_flux, 0.3)
+    photons = obj.shoot(n_photons, galsim.BaseDeviate(1234))
+    assert np.any(photons.flux < 0)
+    np.testing.assert_allclose(np.abs(photons.flux), 2.3 / n_photons)
+    np.testing.assert_allclose(photons.getTotalFlux(), 1.7, atol=0.03)
+
 
 @timer
 def test_sub_neg():

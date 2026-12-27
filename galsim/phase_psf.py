@@ -1532,21 +1532,24 @@ class PhaseScreenPSF(GSObject):
     @property
     def _positive_flux(self):
         if self._geometric_shooting:
-            return self._flux
+            return max(self._flux, 0.)
         else:
             return self._ii.positive_flux
 
     @property
     def _negative_flux(self):
         if self._geometric_shooting:
-            return 0.
+            return max(-self._flux, 0.)
         else:
             return self._ii.negative_flux
 
     @property
     def _flux_per_photon(self):
         if self._geometric_shooting:
-            return 1.
+            if self._flux >= 0.:
+                return 1.
+            else:
+                return -1.
         else:
             return self._calculate_flux_per_photon()
 

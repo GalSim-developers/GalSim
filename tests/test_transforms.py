@@ -537,6 +537,37 @@ def test_signed_flux_scaling():
             np.testing.assert_allclose(obj.positive_flux, positive_flux)
             np.testing.assert_allclose(obj.negative_flux, negative_flux)
 
+    # We allow objects to be created with negative flux directly.
+    # Make sure they report the correct + and - flux components.
+    profiles = [
+        galsim.Gaussian(sigma=0.3, flux=-0.3),
+        galsim.Exponential(scale_radius=0.3, flux=-0.3),
+        galsim.Sersic(n=2, half_light_radius=0.3, flux=-0.3),
+        galsim.DeVaucouleurs(half_light_radius=0.3, flux=-0.3),
+        galsim.Moffat(beta=2.5, fwhm=0.3, flux=-0.3),
+        galsim.Airy(lam_over_diam=0.3, flux=-0.3),
+        galsim.Box(width=0.3, height=0.4, flux=-0.3),
+        galsim.Pixel(scale=0.3, flux=-0.3),
+        galsim.TopHat(radius=0.3, flux=-0.3),
+        galsim.Kolmogorov(fwhm=0.3, flux=-0.3),
+        galsim.VonKarman(lam=500., r0=0.2, L0=25., flux=-0.3),
+        galsim.Spergel(nu=0.5, half_light_radius=0.3, flux=-0.3),
+        galsim.DeltaFunction(flux=-0.3),
+        galsim.RandomKnots(npoints=10, half_light_radius=0.3, flux=-0.3,
+                           rng=galsim.BaseDeviate(1234)),
+        galsim.OpticalPSF(lam_over_diam=0.3, flux=-0.3, geometric_shooting=True),
+    ]
+    for obj in profiles:
+        np.testing.assert_allclose(obj.flux, -0.3)
+        np.testing.assert_allclose(obj.positive_flux, 0.)
+        np.testing.assert_allclose(obj.negative_flux, 0.3)
+        np.testing.assert_allclose((-2 * obj).flux, 0.6)
+        np.testing.assert_allclose((-2 * obj).positive_flux, 0.6)
+        np.testing.assert_allclose((-2 * obj).negative_flux, 0.)
+        np.testing.assert_allclose((-obj).flux, 0.3)
+        np.testing.assert_allclose((-obj).positive_flux, 0.3)
+        np.testing.assert_allclose((-obj).negative_flux, 0.)
+
 
 @timer
 def test_integer_shift_fft():
