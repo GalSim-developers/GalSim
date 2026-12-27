@@ -311,9 +311,14 @@ class Sum(GSObject):
 
     def _shoot(self, photons, rng):
         # We probabilistically choose a component for each photon based on the
-        # relative flux density of that component for the given wavelength.
+        # relative absolute flux density of that component.
         comp_flux = np.array([obj.positive_flux + obj.negative_flux for obj in self._obj_list])
         total_flux = np.sum(comp_flux)
+
+        # If all components have zero flux, just set all photon fluxes to 0.
+        if total_flux == 0.:
+            photons.flux = 0.
+            return
 
         prob = comp_flux / total_flux
         cdf = np.cumsum(prob)
