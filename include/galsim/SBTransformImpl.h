@@ -58,7 +58,7 @@ namespace galsim {
         Position<double> centroid() const { return _cen + fwd(_adaptee.centroid()); }
 
         double getFlux() const { return _adaptee.getFlux() * _fluxScaling; }
-        double maxSB() const { return _adaptee.maxSB() * _ampScaling; }
+        double maxSB() const { return _adaptee.maxSB() * std::abs(_ampScaling); }
 
         double getPositiveFlux() const {
             return _fluxScaling >= 0. ? _adaptee.getPositiveFlux() * _fluxScaling :

@@ -61,10 +61,10 @@ namespace galsim {
         // true maximum SB.  Non-Gaussian profiles tend to have peakier parts which get smoothed
         // more than the Gaussian does.  So this is likely to be too high, which is acceptable.
         ConstIter sptr = _plist.begin();
-        double twopisigmasq = sptr->getFlux() / sptr->maxSB();
+        double twopisigmasq = std::abs(sptr->getFlux()) / sptr->maxSB();
         for (++sptr; sptr!=_plist.end(); ++sptr)
             twopisigmasq += std::abs(sptr->getFlux()) / sptr->maxSB();
-        return _fluxProduct / twopisigmasq;
+        return std::abs(_fluxProduct) / twopisigmasq;
     }
 
     SBConvolve::SBConvolveImpl::SBConvolveImpl(const std::list<SBProfile>& plist, bool real_space,
@@ -297,7 +297,7 @@ namespace galsim {
     double SBAutoConvolve::SBAutoConvolveImpl::maxSB() const
     {
         // f^2 / (f/sb + f/sb) = f*sb/2
-        return _adaptee.getFlux() * _adaptee.maxSB() / 2.;
+        return std::abs(_adaptee.getFlux()) * _adaptee.maxSB() / 2.;
     }
 
     SBAutoConvolve::SBAutoConvolveImpl::SBAutoConvolveImpl(const SBProfile& s, bool real_space,
@@ -386,7 +386,7 @@ namespace galsim {
 
     double SBAutoCorrelate::SBAutoCorrelateImpl::maxSB() const
     {
-        return _adaptee.getFlux() * _adaptee.maxSB() / 2.;
+        return std::abs(_adaptee.getFlux()) * _adaptee.maxSB() / 2.;
     }
 
     SBAutoCorrelate::SBAutoCorrelateImpl::SBAutoCorrelateImpl(

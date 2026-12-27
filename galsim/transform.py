@@ -562,7 +562,7 @@ class Transformation(GSObject):
 
     @property
     def _max_sb(self):
-        return self._amp_scaling * self._original.max_sb
+        return abs(self._amp_scaling) * self._original.max_sb
 
     def _xValue(self, pos):
         x = pos.x - self._dx

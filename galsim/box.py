@@ -106,7 +106,7 @@ class Box(GSObject):
 
     @property
     def _max_sb(self):
-        return self._norm
+        return abs(self._norm)
 
     def _xValue(self, pos):
         if 2.*abs(pos.x) < self._width and 2.*abs(pos.y) < self._height:
@@ -247,7 +247,7 @@ class TopHat(GSObject):
 
     @property
     def _max_sb(self):
-        return self._norm
+        return abs(self._norm)
 
     def _xValue(self, pos):
         rsq = pos.x**2 + pos.y**2

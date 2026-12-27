@@ -120,7 +120,7 @@ namespace galsim {
         double getL0() const { return _L0; }
         double getScale() const { return _scale; }
         bool getDoDelta() const { return _doDelta; }
-        double maxSB() const { return _flux * _info->xValue(0.); }
+        double maxSB() const { return std::abs(_flux) * _info->xValue(0.); }
 
         /**
          * @brief SBVonKarman photon-shooting is done numerically with `OneDimensionalDeviate`

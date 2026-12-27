@@ -373,8 +373,8 @@ class Convolution(GSObject):
         # For non-Gaussians, this procedure will tend to produce an over-estimate of the
         # true maximum SB.  Non-Gaussian profiles tend to have peakier parts which get smoothed
         # more than the Gaussian does.  So this is likely to be too high, which is acceptable.
-        area = sum(obj.flux / obj.max_sb for obj in self.obj_list)
-        return self.flux / area
+        area = sum(abs(obj.flux) / obj.max_sb for obj in self.obj_list)
+        return abs(self.flux) / area
 
     def _xValue(self, pos):
         if len(self.obj_list) == 1:

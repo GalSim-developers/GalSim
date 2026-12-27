@@ -124,7 +124,7 @@ namespace galsim {
 
         double getFlux() const { return _flux; }
         double getScaleRadius() const { return _r0; }
-        double maxSB() const { return _norm; }
+        double maxSB() const { return std::abs(_norm); }
 
         void shoot(PhotonArray& photons, UniformDeviate ud) const;
 
