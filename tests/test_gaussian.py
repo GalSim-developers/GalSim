@@ -86,6 +86,9 @@ def test_gaussian():
                                             kvalue_accuracy=1.e-8)
     check_basic(gauss, "Gaussian")
 
+    # The same profile invariants should hold for a Gaussian with negative flux.
+    check_basic(galsim.Gaussian(sigma=2.3, flux=-1.7), "Negative Gaussian")
+
     # Check invalid parameters
     assert_raises(TypeError, gauss.withGSParams, xvalue_threshold=1.e-8)
     assert_raises(TypeError, gauss.withGSParams, xvalue_accuracy=1.e-8, kvalue=1.e-8)
