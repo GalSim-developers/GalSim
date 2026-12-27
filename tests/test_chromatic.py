@@ -921,6 +921,67 @@ def test_ChromaticSum_nphot():
 
 
 @timer
+def test_ChromaticSum_signed_photons():
+    """Check the flux of photons where flux densities may be zero or negative.
+    """
+    # In the limiting case of a single photon, it needs to carry the full flux.
+    rng = galsim.BaseDeviate(1234)
+    flat = galsim.SED('1', 'nm', '1')
+    slope = galsim.SED('wave / 1000', 'nm', '1')
+    g = galsim.Gaussian(sigma=0.1)
+    psf = g * flat + g * slope
+    photons = galsim.PhotonArray(1, x=0, y=0, flux=1)
+    photons.wavelength = 600  # Flux is 1 + 0.6 = 1.6 at wave=600.
+    psf.applyTo(photons, rng=rng)
+    np.testing.assert_allclose(photons.flux, 1.6)
+
+    # If both components vanish at some wavelength, the photon should carry zero flux.
+    cutoff = galsim.SED('(wave - 500) / 100', 'nm', '1')
+    photons = galsim.PhotonArray(3, x=0, y=0, flux=1)
+    photons.wavelength = [500, 600, 700]
+    (g * cutoff + g * cutoff).applyTo(photons, rng=rng)
+    np.testing.assert_allclose(photons.flux, [0, 2, 4])
+
+    # With a negative flux component, the fluxes vary with wavelength.
+    # At wavelength w, the net flux density we want here is flat(w) - slope(w).
+    # But as a sum, this means shooting positive and negative photons, which partly cancel.
+    # The magnitude needs to increase at longer waves as the cancelation increases.
+    # E.g. at 900 nm, the photon fluxes are +/- 1.9/n with probability 1/1.9 and 0.9/1.9
+    # for the two components. So the expectation value is 0.1/n.
+    n = 100000
+    photons = galsim.PhotonArray(n, x=0, y=0, flux=1./n)
+    photons.wavelength = np.linspace(500, 900, n)
+    psf = g * flat - g * slope
+    psf.applyTo(photons, rng=rng)
+    np.testing.assert_allclose(abs(photons.flux), (1 + slope(photons.wavelength)) / n)
+    # The mean of slope over this wavelength range is 0.7.
+    np.testing.assert_allclose(photons.flux.sum(), 0.3, atol=0.02)
+
+    # If two components cancel in total flux, but have different profiles, the cancelation
+    # will not be complete at most positions. Each component needs to be rendered with
+    # appropriately signed photon fluxes to get the right result.
+    bp = galsim.Bandpass('1', 'nm', blue_limit=500, red_limit=900)
+    sed = galsim.SED('1', 'nm', 'fphotons').withFlux(1000, bp)
+    # These three components are widely separated, so they render as basically three gaussians,
+    # one of which is negative.
+    obj = (g.shift(-2, 0) * sed - g * sed) + g.shift(2, 0) * sed
+    # ScaleWavelength here just triggers automatic wavelength sampling, which needs to handle
+    # the negative flux component using the abs(sed).
+    image = obj.drawImage(bp, nx=81, ny=41, scale=0.1, method='phot', n_photons=n,
+                          poisson_flux=False, rng=rng, save_photons=True,
+                          photon_ops=[galsim.ScaleWavelength(2.)])
+    assert len(image.photons) == n
+    np.testing.assert_allclose(abs(image.photons.flux), 3000./n)
+    np.testing.assert_allclose(image.array[:, :30].sum(), 1000, rtol=0.02)
+    np.testing.assert_allclose(image.array[:, 30:51].sum(), -1000, rtol=0.02)
+    np.testing.assert_allclose(image.array[:, 51:].sum(), 1000, rtol=0.02)
+
+    # Check that the wavelengths all ended up in the right range (esp. the negative flux component).
+    assert np.all(image.photons.wavelength >= 2 * bp.blue_limit)
+    assert np.all(image.photons.wavelength <= 2 * bp.red_limit)
+
+
+@timer
 def test_ChromaticConvolution_of_ChromaticConvolution():
     """Check that the __init__ of ChromaticConvolution properly expands arguments that are already
     ChromaticConvolutions.
