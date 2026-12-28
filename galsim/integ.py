@@ -22,6 +22,7 @@ import numpy as np
 
 from . import _galsim
 from .errors import GalSimError, GalSimIncompatibleValuesError, GalSimValueError, convert_cpp_errors
+from .errors import galsim_warn
 from ._utilities import LRU_Cache
 
 
@@ -262,10 +263,14 @@ class ChromaticIntegrator:
         if flux_factor is not None:
             sed = sed * flux_factor
         sampled_flux = np.sum(weights * sed(waves))
-        if sampled_flux != 0:
-            flux = sed.integrate(bandpass)
-            if flux != 0:
+        flux = sed.integrate(bandpass)
+        if flux != 0:
+            if sampled_flux != 0:
                 weights *= flux / sampled_flux
+            else:
+                galsim_warn("The wavelength quadrature gives zero flux even though the SED "
+                            "has nonzero flux through the bandpass. Try more wavelength nodes "
+                            "or a different integrator.")
         return waves, weights
 
 

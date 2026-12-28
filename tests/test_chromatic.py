@@ -2945,14 +2945,17 @@ def test_chromatic_zero_flux_density():
 
     # Both ways of doing the integral (image or profile) result in blank real and Fourier images.
     for integrate_images in (False, True):
-        image = source.drawImage(bp, integrate_images=integrate_images, **kwargs)
+        with assert_warns(galsim.GalSimWarning):
+            image = source.drawImage(bp, integrate_images=integrate_images, **kwargs)
         np.testing.assert_array_equal(image.array, 0)
-        kimage = source.drawKImage(bp, integrate_images=integrate_images, **kwargs)
+        with assert_warns(galsim.GalSimWarning):
+            kimage = source.drawKImage(bp, integrate_images=integrate_images, **kwargs)
         np.testing.assert_array_equal(kimage.array, 0)
 
         # Also zero when convolved with something (which hits different pathways).
         convolved = galsim.Convolve(source, galsim.Gaussian(sigma=0.2))
-        image = convolved.drawImage(bp, integrate_images=integrate_images, **kwargs)
+        with assert_warns(galsim.GalSimWarning):
+            image = convolved.drawImage(bp, integrate_images=integrate_images, **kwargs)
         np.testing.assert_array_equal(image.array, 0)
 
 
