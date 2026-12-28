@@ -748,8 +748,9 @@ def _link_data(destination, args, logger):
         roman_dir.unlink()
     elif roman_dir.exists():
         if not args.force and not args.quiet:
-            answer = query_yes_no('Remove the existing Roman data directory to make the link?',
-                                  default='no')
+            question = (f'This will delete {roman_dir.resolve()} and all its contents.\n'
+                        f'Replace that directory with a link to {destination.resolve()}?')
+            answer = query_yes_no(question, default='no')
             if answer == 'no':
                 return
         shutil.rmtree(roman_dir)

@@ -1,10 +1,10 @@
 """Tests for installation of the optional Roman optical-model data."""
 
-from contextlib import contextmanager
+from contextlib import contextmanager, redirect_stdout
 import csv
 import hashlib
 import json
-from io import BytesIO
+from io import BytesIO, StringIO
 import logging
 import os
 import shutil
@@ -625,10 +625,15 @@ def test_roman_download_links():
         roman.unlink()
         roman.mkdir(exist_ok=True)
         (roman/'old-data').write_text('Old data')
-        with mock.patch('galsim.download_cosmos.get_input', return_value='n'):
+        with mock.patch('galsim.download_cosmos.get_input', return_value='n'), \
+             redirect_stdout(StringIO()) as prompt:
             download_roman.download_roman(args, logger)
+        assert f'delete {roman.resolve()}' in prompt.getvalue()
+        assert f'link to {alternate.resolve()}' in prompt.getvalue()
         assert not roman.is_symlink()
         assert (roman/'old-data').read_text() == 'Old data'
+
+        # Approving the replacement links to the directory named in the prompt.
         with mock.patch('galsim.download_cosmos.get_input', return_value='y'):
             download_roman.download_roman(args, logger)
         assert roman.is_symlink()
