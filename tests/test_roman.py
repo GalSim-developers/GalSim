@@ -200,6 +200,20 @@ def test_roman_backgrounds():
                 date=datetime.date(2025, 9, 15))
     assert 'No available zodiacal light spectrum' in str(error.exception)
 
+    # All SCA centers should have a background spectrum for an allowed pointing near
+    # the solar elongation limits, even if a center lies just outside the visibility range.
+    # These are some position/dates where the center is very close to edge of visibility.
+    # Without the 1 degree slack we allow, some SCAs would have invalid positions for getSkyLevel.
+    for ra, dec, date in [(53.1, -28.1, datetime.datetime(2027, 10, 1)),
+                          (197., 55., datetime.datetime(2027, 9, 5)),
+                          (127., -38., datetime.datetime(2028, 8, 17))]:
+        pointing = galsim.CelestialCoord(ra*galsim.degrees, dec*galsim.degrees)
+        wcs_dict = galsim.roman.getWCS(pointing, date=date)
+        center = (galsim.roman.n_pix+1)/2
+        for wcs in wcs_dict.values():
+            position = wcs.toWorld(galsim.PositionD(center, center))
+            assert galsim.roman.getSkyLevel(bp, position, date=date) > 0.
+
     # Without a date, use the sky level for the target 90 degrees ahead of the Sun.
     date = datetime.date(2025, 4, 1)
     # With a provided date, this function is relative to the sun's position on that date.

@@ -25,7 +25,7 @@ background level, for which the main contribution is zodiacal light.
 import numpy as np
 import os
 
-from .. import degrees, LookupTable, SED
+from .. import degrees, radians, LookupTable, SED
 from .. import GalSimValueError
 from .. import meta_data
 from ..utilities import LRU_Cache
@@ -93,6 +93,8 @@ def getSkyLevel(bandpass, world_pos, exptime=None, epoch=2025, date=None):
     """
     from . import collecting_area
     from . import exptime as default_exptime
+    if date is not None:
+        from . import max_sun_angle
 
     if exptime is None:
         exptime = default_exptime
@@ -110,15 +112,12 @@ def getSkyLevel(bandpass, world_pos, exptime=None, epoch=2025, date=None):
     zodiacal_position = (longitude.deg % 360, latitude.deg, solar_offset.deg)
 
     if date is not None:
-        # The data include a map of the valid range of solar_offset as a function of
-        # latitude and longitude. It's not really another "spectrum", but it interpolates
-        # the same way, so we can use the existing _interpolate_spectrum function to get
-        # the allowed range.
-        coverage = _interpolate_spectrum(zodiacal_axes[:2], data['zodiacal_coverage'],
-                                        zodiacal_position[:2])
-        # Different limits for toward vs away from the sun.
-        lower, upper = coverage[0 if solar_offset.deg < 0 else 1]
-        if not lower <= solar_offset.deg <= upper:
+        # Allow 1 degree of slack around the actual visibility limits to make sure we get
+        # some answer whenever the focal plane center is an allowed pointing. The sky values
+        # extrapolate as a constant value from the last valid longitude, so it will give a
+        # reasonable value here when it is officially outside the coverage of the data file.
+        solar_elongation = np.arccos(latitude.cos()*solar_offset.cos()) * radians
+        if abs(solar_elongation - 90.*degrees) > max_sun_angle + 1.*degrees:
             raise GalSimValueError(
                 "This pointing is invalid on this date. No available zodiacal light spectrum",
                 (world_pos, date))
