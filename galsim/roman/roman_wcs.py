@@ -255,9 +255,6 @@ def getWCS(world_pos=None, *, date=None, SCAs=None, boresight=None, telescope_PA
         sin_roll, cos_roll = local_roll.sincos()
         cd = np.array([[cos_roll, sin_roll], [-sin_roll, cos_roll]]) @ telescope_wcs.cd
 
-        # XXX: I think this line is not necessary.
-        sky_center = coord.CelestialCoord(sky_center.ra.wrap(180*coord.degrees), sky_center.dec)
-
         # Finally, make the correct wcs changing only cd and center.
         wcs = GSFitsWCS(_data=(telescope_wcs.wcs_type, telescope_wcs.crpix, cd, sky_center,
                                telescope_wcs.pv, telescope_wcs.ab, telescope_wcs.abp))
