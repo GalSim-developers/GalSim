@@ -408,6 +408,14 @@ def test_download():
         download(True, response, target, meta, args, logger)
         assert os.path.getsize(target) == 800
 
+    # Also retry a temporary server overload (503), using the default delay if none is provided.
+    unavailable = HTTPError(url, 503, 'Service Unavailable', {}, None)
+    with mock.patch('galsim.download_cosmos.urlopen', side_effect=[unavailable, fake_urlopen(url)]), \
+         mock.patch('time.sleep') as sleep:
+        response = open_url(url, logger)
+        sleep.assert_called_once_with(60)
+        assert get_meta(url, response, logger)['Content-Length'] == '728'
+
     # Zenodo can send the archive in chunks without specifying its total size.
     chunked = fake_urlopen(url)
     chunked.info = lambda: {'Transfer-Encoding': 'chunked'}

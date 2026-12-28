@@ -29,13 +29,12 @@ import shutil
 import sys
 import tarfile
 from tempfile import TemporaryDirectory
-from urllib.request import urlopen
 
 import numpy as np
 import coord
 
 from .meta_data import share_dir
-from .download_cosmos import query_yes_no
+from .download_cosmos import query_yes_no, open_url
 from .main import make_logger
 from ._pyfits import pyfits
 
@@ -347,7 +346,7 @@ def convert_throughputs(data_info, output_dir, constants, logger):
     # same ratio, so the choice of F158, SCA 1 is arbitrary.
     url = data_info['technical_data']['effective_area_url']
     logger.info('Reading the Roman effective-area reference from %s' % url)
-    with urlopen(url) as stream:
+    with open_url(url, logger) as stream:
         rows = (line.decode('ascii') for line in stream if not line.startswith(b'#'))
         reference = np.genfromtxt(rows, delimiter=',', names=True)
     waves, throughput = bands['F158_1']
@@ -402,7 +401,7 @@ def convert_sky_backgrounds(data_info, output_dir, constants, logger):
     # These are just a single number for each band, which we store in the constants file.
     url = data_info['technical_data']['thermal_background_url']
     logger.info('Reading Roman thermal background rates from %s' % url)
-    with urlopen(url) as stream:
+    with open_url(url, logger) as stream:
         lines = (line.decode('ascii') for line in stream
                  if line.strip() and not line.startswith(b'#'))
         rows = csv.DictReader(lines, skipinitialspace=True)
@@ -627,7 +626,7 @@ def _download_stpsf_data(version, info, work_dir, quiet, logger):
     # Download the tarball.
     archive = work_dir/f'stpsf-data-{version}.tar.gz'
     logger.info('Downloading STPSF data %s from %s' % (version, info['url']))
-    with urlopen(info['url']) as stream, archive.open('wb') as out:
+    with open_url(info['url'], logger) as stream, archive.open('wb') as out:
         shutil.copyfileobj(stream, out)
     with archive.open('rb') as stream:
         checksum = hashlib.sha256()
@@ -723,7 +722,7 @@ def _download_sky_data(info, work_dir, logger):
     url = ('https://github.com/GalSim-developers/GalSim/releases/download/'
            f"{info['tag']}/{name}")
     logger.info('Downloading Roman sky spectra from %s', url)
-    with urlopen(url) as stream:
+    with open_url(url, logger) as stream:
         contents = stream.read()
     checksum = hashlib.sha256(contents).hexdigest()
     if checksum != info['sha256']:

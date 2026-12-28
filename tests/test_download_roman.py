@@ -276,7 +276,7 @@ def test_download_data():
     # Keep small test artifacts in output for inspection after failures.
     root = Path('output')
     # Make a small version of the download data to use for testing.
-    # We mock urlopen so this test won't require actually downloading anything.
+    # We mock open_url so this test won't require actually downloading anything.
     source = root/'stpsf-data'
     if source.exists():
         shutil.rmtree(source)
@@ -298,12 +298,12 @@ def test_download_data():
         shutil.rmtree(work)
     work.mkdir(exist_ok=True)
     logger = logging.getLogger('galsim')
-    with mock.patch.object(download_roman, 'urlopen',
-                           side_effect=lambda url: archive.open('rb')) as mock_urlopen:
+    with mock.patch.object(download_roman, 'open_url',
+                           side_effect=lambda url, logger: archive.open('rb')) as mock_open_url:
         # The normal behavior is to download to a temporary directory, and only write
         # the files that we need for GalSim.
         extracted = download_roman._download_stpsf_data('2.3.0', info, work, False, logger)
-        mock_urlopen.assert_called_once_with(info['url'])
+        mock_open_url.assert_called_once_with(info['url'], logger)
         assert extracted == work/'stpsf-data-2.3.0'
         assert (extracted/'needed.txt').read_bytes() == (source/'needed.txt').read_bytes()
         assert not (extracted/'other.txt').exists()
@@ -317,15 +317,15 @@ def test_download_data():
             saved = download_roman._download_stpsf_data('2.3.0', info, work, False, logger)
         assert saved == info['dir']
         assert (saved/'other.txt').read_bytes() == (source/'other.txt').read_bytes()
-        assert mock_urlopen.call_count == 2
+        assert mock_open_url.call_count == 2
 
         # If the download script is run again, it will reuse that directory.
-        mock_urlopen.reset_mock()
+        mock_open_url.reset_mock()
         with CaptureLog() as cl:
             reused = download_roman._download_stpsf_data('2.3.0', info, work, False, cl.logger)
         assert reused == saved
         assert f'Using data from {saved}' in cl.output
-        mock_urlopen.assert_not_called()
+        mock_open_url.assert_not_called()
 
         # If the directory exists, but doesn't have all the right files, it will
         # ask to re-download the data.
@@ -338,22 +338,22 @@ def test_download_data():
         assert result is None
         assert 'seem incomplete' in incomplete_log.output
         assert not (saved/'needed.txt').exists()
-        mock_urlopen.assert_not_called()
+        mock_open_url.assert_not_called()
 
         # Accepting a re-download restores the missing source.
         with mock.patch('galsim.download_cosmos.get_input', return_value='y'):
             assert download_roman._download_stpsf_data('2.3.0', info, work, False, logger) == saved
-        mock_urlopen.assert_called_once_with(info['url'])
+        mock_open_url.assert_called_once_with(info['url'], logger)
         assert (saved/'needed.txt').read_bytes() == (source/'needed.txt').read_bytes()
         assert (saved/'other.txt').read_bytes() == (source/'other.txt').read_bytes()
 
         # Quiet mode repairs an incomplete directory without asking for input.
         (saved/'needed.txt').unlink()
-        mock_urlopen.reset_mock()
+        mock_open_url.reset_mock()
         with mock.patch('galsim.download_cosmos.get_input',
                         side_effect=AssertionError('Unexpected prompt')):
             assert download_roman._download_stpsf_data('2.3.0', info, work, True, logger) == saved
-        mock_urlopen.assert_called_once_with(info['url'])
+        mock_open_url.assert_called_once_with(info['url'], logger)
         assert (saved/'needed.txt').read_bytes() == (source/'needed.txt').read_bytes()
 
         # If the SHA checksum is wrong, an error is emitted.
@@ -406,8 +406,8 @@ def test_download_roman():
 
     with mock.patch.object(download_roman, 'share_dir', str(root/'normal-share')), \
          mock.patch.dict(download_roman.data_info['sky_data'], sha256=checksum), \
-         mock.patch.object(download_roman, 'urlopen',
-                           side_effect=lambda url: BytesIO(files[url])) as mock_urlopen, \
+         mock.patch.object(download_roman, 'open_url',
+                           side_effect=lambda url, logger: BytesIO(files[url])) as mock_open_url, \
          mock_crds_downloads():
         remove_handler()
         download_roman.main(['--dir', str(installed),
@@ -434,11 +434,11 @@ def test_download_roman():
         # If the files are already installed, it says so and exits without downloading or
         # converting anything.
         args = download_roman.parse_args(['--dir', str(installed)])
-        mock_urlopen.reset_mock()
+        mock_open_url.reset_mock()
         with CaptureLog() as cl:
             download_roman.download_roman(args, cl.logger)
         assert 'Roman optical-model data are already installed' in cl.output
-        mock_urlopen.assert_not_called()
+        mock_open_url.assert_not_called()
 
         # A change to the sky asset tag updates the sky data independently.
         old_version = installed_version.replace(sky_tag, 'v2.8.4')
@@ -451,8 +451,9 @@ def test_download_roman():
         previous_constants['thermal_backgrounds']['H158'] = 0.04
         constants_file.write_text(json.dumps(previous_constants))
         download_roman.download_roman(args, logger)
-        assert mock_urlopen.call_args_list == [
-            mock.call(sky_url), mock.call(technical_data['thermal_background_url']),
+        assert mock_open_url.call_args_list == [
+            mock.call(sky_url, logger),
+            mock.call(technical_data['thermal_background_url'], logger),
         ]
         assert sky_filename.read_bytes() == files[sky_url]
         assert version_file.read_text() == installed_version
@@ -473,11 +474,11 @@ def test_download_roman():
         args.stpsf_2_3_dir = root/'declined-stpsf-data'
         version_file.write_text(installed_version.replace('2.3.0 2.2.0', '2.3.0'))
         old_version = version_file.read_text()
-        mock_urlopen.reset_mock()
+        mock_open_url.reset_mock()
         with mock.patch('galsim.download_cosmos.get_input', return_value='n'):
             download_roman.download_roman(args, logger)
         assert version_file.read_text() == old_version
-        mock_urlopen.assert_not_called()
+        mock_open_url.assert_not_called()
 
         # The --force option with local input directories overwrites existing share files.
         args.force = True
@@ -509,9 +510,9 @@ def test_download_roman():
             roman_0093.pmap roman_wfi_distortion_0007.rmap
             {sky_tag}
         """))
-        mock_urlopen.reset_mock()
+        mock_open_url.reset_mock()
         download_roman.download_roman(args, logger)
-        mock_urlopen.assert_called_once_with(technical_data['effective_area_url'])
+        mock_open_url.assert_called_once_with(technical_data['effective_area_url'], logger)
         assert version_file.read_text() == installed_version
 
         # Likewise if there is no version.txt file.
@@ -984,14 +985,14 @@ def test_convert_throughputs():
     # This implies a collecting area of 2.52 / 0.7 = 3.6 m^2 = 36000 cm^2.
     effective_area = b'# Effective area in m^2\nWave,F158\n1.0,0\n1.101,2.52\n1.2,0\n'
     logger = logging.getLogger('galsim')
-    with mock.patch.object(download_roman, 'urlopen', return_value=BytesIO(effective_area)):
+    with mock.patch.object(download_roman, 'open_url', return_value=BytesIO(effective_area)):
         download_roman.convert_throughputs(data_info, output, constants, logger)
     assert constants['collecting_area'] == 36000.
 
     # If the effective_area and throughput are not consistent with a single overall normalization,
     # it rejects the calculation and raises an error.
     wrong_area = effective_area.replace(b'1.2,0', b'1.2,0.5')
-    with mock.patch.object(download_roman, 'urlopen', return_value=BytesIO(wrong_area)):
+    with mock.patch.object(download_roman, 'open_url', return_value=BytesIO(wrong_area)):
         with assert_raises(ValueError) as error:
             download_roman.convert_throughputs(data_info, output, {}, logger)
     assert 'throughput and effective-area tables disagree' in str(error.exception)

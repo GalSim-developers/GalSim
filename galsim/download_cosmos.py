@@ -145,10 +145,10 @@ def open_url(url, logger):
         try:
             response = urlopen(url, timeout=60)
             if attempt:
-                logger.warning("Retry succeeded. Zenodo accepted the request.")
+                logger.warning("Retry succeeded.")
             return response
         except HTTPError as e:
-            if e.code != 429 or attempt == 2:
+            if e.code not in (429, 503) or attempt == 2:
                 raise
             delay = int(e.headers.get('Retry-After', 60))
             e.close()
