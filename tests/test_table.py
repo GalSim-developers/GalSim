@@ -1219,6 +1219,20 @@ def test_integrate_product():
                             zero_func_ans = func.integrate_product(g, x_min, x_min, xfact)
                             np.testing.assert_allclose(zero_func_ans, 0, atol=1.e-12)
 
+    # Check a case where rounding x_max * x_factor goes past the end of the table, which was
+    # initially handled wrongly. Put nan's there to make sure it would get the wrong answer
+    # if it did.
+    x = np.array([500., 600., 700., np.nan])
+    f = np.array([1., 1., 1., np.nan])
+    smooth_table = galsim.LookupTable(x[:-1], f[:-1], 'linear')
+    step_table = galsim.LookupTable([400., 600.], [1., 1.], 'floor')
+    np.testing.assert_allclose(smooth_table.integrate_product(step_table, x_factor=1.17),
+                               200. / 1.17, rtol=1.e-14)
+
+    # This one also hits a different place where we initially could go past the end.
+    other = galsim.LookupTable([700., 1000., 1100.], [1., 1., 1.], 'linear')
+    np.testing.assert_allclose(smooth_table.integrate_product(other, x_factor=0.7),
+                               200. / 0.7, rtol=1.e-14)
 
     # Check errors
     with assert_raises(NotImplementedError):

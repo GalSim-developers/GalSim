@@ -374,8 +374,11 @@ namespace galsim {
                                 double xfact) const override
         {
             // Put the step function first, changing variables to u = x * xfact.
-            if (g.isStep())
-                return g.integrateProduct(*this, xmin*xfact, xmax*xfact, 1./xfact) / xfact;
+            if (g.isStep()) {
+                // Make sure rounding xmax*xfact doesn't take us past the end of the table.
+                double umax = std::min(xmax*xfact, getArg(this->size()-1));
+                return g.integrateProduct(*this, xmin*xfact, umax, 1./xfact) / xfact;
+            }
 
             // Here with two sets of abscissae, we never assume we have a full interval,
             // since most of the time we won't for either f or g.  This will only be a little
@@ -404,7 +407,8 @@ namespace galsim {
             dbg<<"First x2 = "<<x2<<", f("<<xx2<<") = "<<f2<<", g("<<x2<<") = "<<g2<<std::endl;
 
             double ans = 0.;
-            while (x2 < xmax) {
+            // Rounding can put xx2 at the last knot even when x2 is just below xmax.
+            while (x2 < xmax && xx2 < getArg(this->size()-1)) {
                 double step = static_cast<const T*>(this)->integ_prod_step(
                     x1,f1,x2,f2,i,xfact,g1,g2,spline,j);
                 xdbg<<"integration step ("<<x1<<" .. "<<x2<<") = "<<step<<std::endl;
