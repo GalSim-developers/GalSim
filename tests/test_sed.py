@@ -768,7 +768,8 @@ def test_calculateFlux_spline_bandpass():
     # With t = (wave-600)/100, S = 1 and T = 1 - (3t^2 - |t|^3)/2
     # The mean throughput is [t - 1/2 t^3 + 1/8 t^4|_0..1 = 5/8
     waves = [500., 600., 700.]
-    flat_sed = galsim.SED(galsim.LookupTable(waves, [1., 1., 1.], 'linear'), 'nm', 'fphotons')
+    flat = galsim.LookupTable(waves, [1., 1., 1.], 'linear')
+    flat_sed = galsim.SED(flat, 'nm', 'fphotons')
     spline = galsim.LookupTable(waves, [0., 1., 0.], 'spline')
     spline_bp = galsim.Bandpass(spline, 'nm')
     np.testing.assert_allclose(flat_sed.calculateFlux(spline_bp), 200. * 5/8, rtol=1.e-14)
@@ -789,6 +790,13 @@ def test_calculateFlux_spline_bandpass():
                                   'nm')
     np.testing.assert_allclose(native_sed.calculateFlux(observed_bp),
                                240. * 10. * (9/20 + 1/28), rtol=1.e-14)
+
+    # Check floor, ceil, nearest too.
+    for fast in (True, False):
+        sed = galsim.SED(flat, 'nm', 'fphotons', fast=fast)
+        for interpolant, expected in [('floor', 120), ('ceil', 80), ('nearest', 100)]:
+            table = galsim.LookupTable([500, 560, 640, 700], [1, 0, 1, 0], interpolant)
+            np.testing.assert_allclose(sed.calculateFlux(galsim.Bandpass(table, 'nm')), expected)
 
 
 @timer

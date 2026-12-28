@@ -1132,6 +1132,8 @@ def test_integrate():
 
 @timer
 def test_integrate_product():
+    """Check the accuracy of LookupTable.integrate_product.
+    """
     if np.__version__ >= '2.0':
         np_trapz = np.trapezoid
     else:
@@ -1151,6 +1153,9 @@ def test_integrate_product():
     g_functions = [
         galsim.LookupTable([0,1,2,3,4], [1,5,5,8,1], interpolant='linear'),
         galsim.LookupTable([0,6], [1,8], interpolant='linear'),
+        galsim.LookupTable([0,0.7,2.3,4], [1,5,8,1], interpolant='floor'),
+        galsim.LookupTable([0,0.7,2.3,4], [1,5,8,1], interpolant='ceil'),
+        galsim.LookupTable([0,0.7,2.3,4], [1,5,8,1], interpolant='nearest'),
         galsim.LookupTable([2,4,6,8], [1,5,8,1], interpolant='spline'),
         galsim.LookupTable([0,2.1,2.2,2.5,4], [1,5,5,5,1], interpolant='spline'),
         lambda x: x**3,
@@ -1163,7 +1168,8 @@ def test_integrate_product():
         print('func = ',repr(func))
         for g in g_functions:
             #print('g = ',repr(g))
-            use_table = isinstance(g, galsim.LookupTable) and func.interpolant in ('linear', 'spline')
+            use_table = isinstance(g, galsim.LookupTable)
+            smooth = ('linear', 'spline')
             for xfact in [1, 1.25, 0.9]:
                 #print('xfact = ',xfact)
                 for x_min in [None, func.x_min/xfact, func.x_min/xfact+1, func.x_min/xfact-1]:
@@ -1179,14 +1185,9 @@ def test_integrate_product():
                         else:
                             xmax = x_max
 
-                        # Make the version of g that integrate_product approximates it as.
-                        if isinstance(g, galsim.LookupTable):
+                        if use_table:
                             if xmin < g.x_min: xmin = g.x_min
                             if xmax > g.x_max: xmax = g.x_max
-                            x2 = np.union1d(func.x / xfact, g.x)
-                            x2 = x2[(x2>=xmin) & (x2<=xmax)]
-                        else:
-                            x2 = func.x / xfact
                         if xmin >= xmax:
                             np.testing.assert_allclose(func_ans, 0, atol=1.e-12)
                             continue
@@ -1195,12 +1196,13 @@ def test_integrate_product():
                         if use_table:
                             gx = g(x)
                         else:
-                            x2 = np.union1d(x2, [xmin, xmax])
+                            # Make the version of g that integrate_product approximates it as.
+                            x2 = np.union1d(func.x / xfact, [xmin, xmax])
                             gx = np.interp(x, x2, np.broadcast_to(g(x2), x2.shape))
                         fg = func(x*xfact) * gx
                         np_ans = np_trapz(fg,x)
                         #print('integrate range %s..%s = %s  %s'%(xmin,xmax,func_ans,np_ans))
-                        if func.interpolant in ['linear', 'spline']:
+                        if func.interpolant in smooth and (not use_table or g.interpolant in smooth):
                             rtol = 1.e-7
                         else:
                             # ceil, floor, and nearest not super well approximated by trapz
