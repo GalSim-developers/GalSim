@@ -42,6 +42,7 @@ Roman Module API Changes
   meaning of the position angle of the telescope's +V3 axis at the boresight. This is
   called ``telescope_PA`` and it replaces ``PA`` and ``PA_is_FPA`` options.
 - Changed `roman.getSkyLevel` to require a sky position.
+- galsim.roman.max_sun_angle is now an Angle, not a value in degrees.
 
 
 Roman Module Updates
