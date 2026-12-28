@@ -89,6 +89,7 @@ import numpy as np
 import psutil
 from scipy.interpolate import RBFInterpolator
 from scipy.spatial import Delaunay
+import ngmix
 
 
 METHODS = ('direct', 'four_bilinear', 'five_triangles', 'five_quadratic',
@@ -172,8 +173,6 @@ def measure_moments(image, image_pos, weight_fwhm):
 
     Returns (flux, u, v, T, g1, g2, flag)
     """
-    import ngmix
-
     jacobian = ngmix.Jacobian(row=image_pos.y - image.ymin,
                               col=image_pos.x - image.xmin,
                               wcs=image.wcs.jacobian(image_pos=image_pos))
