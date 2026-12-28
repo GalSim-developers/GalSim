@@ -268,7 +268,7 @@ def getWCS(world_pos=None, *, date=None, SCAs=None, boresight=None, telescope_PA
     return wcs_dict
 
 
-def convertCenter(world_pos, SCA, telescope_PA=None, date=None, tol=None):
+def convertCenter(world_pos, SCA, *, telescope_PA=None, date=None, tol=None):
     """
     This is a simple helper routine that takes an input position ``world_pos`` that is meant to
     correspond to the position of the center of an SCA, and tells where the center of the focal
