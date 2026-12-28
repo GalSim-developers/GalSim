@@ -739,7 +739,8 @@ def _link_data(destination, args, logger):
     """
     # If share/roman is already the destination, we don't need to link anything.
     roman_dir = Path(share_dir)/'roman'
-    if destination.resolve() == roman_dir.resolve():
+    destination = destination.resolve()
+    if destination == roman_dir.resolve():
         return
 
     # Remove any existing link or data so we can link to the new installation location.
@@ -755,7 +756,7 @@ def _link_data(destination, args, logger):
 
     # Link share/roman to where we installed the data files.
     roman_dir.parent.mkdir(parents=True, exist_ok=True)
-    roman_dir.symlink_to(destination.resolve(), target_is_directory=True)
+    roman_dir.symlink_to(destination, target_is_directory=True)
     logger.info('Linked Roman optical-model data from %s to %s' % (roman_dir, destination))
 
 
@@ -786,10 +787,10 @@ def download_roman(args, logger):
     destination = args.dir.expanduser() if args.dir is not None else Path(share_dir)/'roman'
 
     # Check for a dysfunctional dir specification.
-    roman_dir = (Path(share_dir)/'roman').resolve()
-    if roman_dir in destination.resolve().parents:
+    roman_dir = Path(share_dir)/'roman'
+    if not roman_dir.is_symlink() and roman_dir.resolve() in destination.resolve().parents:
         raise ValueError('--dir cannot be inside the normal Roman data directory: %s' %
-                         roman_dir)
+                         roman_dir.resolve())
 
     # Check if the destination already has the sentinel for the current versions, so we
     # know if we need install (or reinstall) anything.

@@ -612,6 +612,15 @@ def test_roman_download_links():
         download_roman.download_roman(args, logger)
         assert roman.resolve() == alternate.resolve()
 
+        # Using a subdirectory of the current alternate is allowed; the symlink gets updated.
+        child = alternate/'roman'
+        child.mkdir(exist_ok=True)
+        (child/'version.txt').write_text(installed_version)
+        nested_args = download_roman.parse_args(['--dir', str(child)])
+        download_roman.download_roman(nested_args, logger)
+        assert roman.resolve() == child.resolve()
+        assert (alternate/'version.txt').read_text() == installed_version
+
         # Replacing a real directory requires user approval.
         roman.unlink()
         roman.mkdir(exist_ok=True)
