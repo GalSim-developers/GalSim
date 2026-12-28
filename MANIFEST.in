@@ -4,5 +4,11 @@ include LICENSE
 recursive-include include *.h *.hpp
 recursive-include src *.cpp *.inst *.h
 recursive-include pysrc *.cpp *.h
-recursive-include share *
+# Don't include everything in share. Exclude any downloaded data in the repo's share dir.
+recursive-include galsim/share *
+prune galsim/share/COSMOS_*_training_sample
+exclude galsim/share/COSMOS_*_training_sample.tar.gz
+prune galsim/share/roman
+prune galsim/share/AEGIS
+recursive-exclude galsim/share .DS_Store
 global-exclude .gitignore SCons* __pycache__

@@ -48,7 +48,7 @@ zip-safe = false
 include = ["galsim", "galsim.*"]
 
 [tool.setuptools.package-data]
-"galsim" = ["share/**", "include/**"]
+"galsim" = ["include/**"]
 
 [tool.setuptools_scm]
 version_file = "galsim/_version.py"
