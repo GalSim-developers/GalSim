@@ -1206,6 +1206,8 @@ def test_roman_psf_wcs():
         galsim.roman.getPSF(5, 'F184', boresight=boresight)
     with assert_raises(galsim.GalSimIncompatibleValuesError):
         galsim.roman.getPSF(5, 'F184', telescope_PA=telescope_PA)
+    with assert_raises(galsim.GalSimIncompatibleValuesError):
+        galsim.roman.getPSF(5, 'F184', boresight=boresight, telescope_PA=telescope_PA)
 
 @timer
 def test_config_psf():

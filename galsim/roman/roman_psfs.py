@@ -282,6 +282,10 @@ def getPSF(SCA, bandpass,
         raise GalSimIncompatibleValuesError(
             "boresight and telescope_PA must be supplied together",
             boresight=boresight, telescope_PA=telescope_PA)
+    if boresight is not None and wcs is None:
+        raise GalSimIncompatibleValuesError(
+            "wcs is required when supplying boresight and telescope_PA",
+            wcs=wcs, boresight=boresight, telescope_PA=telescope_PA)
 
     # The downloader installs the optical-model data together and writes a completion marker.
     data_dir = os.path.join(meta_data.share_dir, 'roman')
