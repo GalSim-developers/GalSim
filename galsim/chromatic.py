@@ -3235,7 +3235,8 @@ class ChromaticConvolution(ChromaticObject):
 
         # Collapse inseparable profiles and chromatic normalizations into one effective profile
         # Note that at this point, insep_obj.sed should *not* be None.
-        insep_obj = insep_obj.withGSParams(self.gsparams)
+        if self._propagate_gsparams:
+            insep_obj = insep_obj.withGSParams(self.gsparams)
         effective_prof = ChromaticConvolution._effective_prof(
                 insep_obj, bandpass, iimult, integrator)
 

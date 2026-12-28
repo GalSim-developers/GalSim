@@ -239,7 +239,7 @@ def test_ChromaticConvolution_InterpolatedImage():
     PSF = galsim.ChromaticAtmosphere(mono_PSF, base_wavelength=500.0,
                                      zenith_angle=zenith_angle)
 
-    final = galsim.Convolve(star, PSF)
+    final = galsim.Convolve(star, PSF, propagate_gsparams=False)
     image = galsim.ImageD(stamp_size, stamp_size, scale=pixel_scale)
 
     check_pickle(star)
