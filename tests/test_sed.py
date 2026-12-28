@@ -916,6 +916,17 @@ def test_SED_calculateDCRMomentShifts():
     Vnum = trapz(sed2(waves) * (R - Rnum/den)**2, waves)
     np.testing.assert_almost_equal(Vnum/den, V[1,1], 5)
 
+    # Tabulating a flat bandpass at just its endpoints should give the same DCR
+    # moments as the analytic bandpass, even for a curved SED.
+    curved = galsim.SED(lambda w: (w/600.)**2, 'nm', 'fphotons')
+    flat = galsim.Bandpass('1', 'nm', blue_limit=500, red_limit=700)
+    table = galsim.Bandpass(galsim.LookupTable([500, 700], [1, 1], 'linear'), 'nm')
+    angle = 45 * galsim.degrees
+    mean, variance = curved.calculateDCRMomentShifts(flat, zenith_angle=angle)
+    mean2, variance2 = curved.calculateDCRMomentShifts(table, zenith_angle=angle)
+    np.testing.assert_allclose(mean2, mean, rtol=1.e-12)
+    np.testing.assert_allclose(variance2, variance, rtol=1.e-10)
+
     dim = galsim.SED('200', 'nm', '1')
     assert_raises(TypeError, dim.calculateDCRMomentShifts, bandpass,
                   zenith_angle=0*galsim.degrees, parallactic_angle=0*galsim.degrees)
@@ -951,6 +962,10 @@ def test_SED_calculateSeeingMomentRatio():
     num = trapz(sed2(waves) * (waves/500.0)**(-0.4), waves)
     den = trapz(sed2(waves), waves)
     np.testing.assert_almost_equal(relative_size, num/den, 4)
+
+    # With wavelength-independent seeing, even a coarse bandpass gives a ratio of one.
+    coarse = galsim.Bandpass(galsim.LookupTable([500, 700], [1, 1], 'linear'), 'nm')
+    np.testing.assert_allclose(sed2.calculateSeeingMomentRatio(coarse, alpha=0), 1., rtol=1.e-14)
 
     # Invalid for dimensionless SED
     flat = galsim.SED(2.0, 'nm', '1')

@@ -132,7 +132,6 @@ class SED:
     _h = constants.h.to('erg s').value
     _dimensionless = units.dimensionless_unscaled
     _bolo_max_wave = 1.e30  # What we use as "infinity" for bolometric flux calculations.
-    _flux_nodes, _flux_weights = np.polynomial.legendre.leggauss(8)
 
     def __init__(self, spec, wave_type, flux_type, redshift=0., fast=True, interpolant='linear',
                  _blue_limit=0.0, _red_limit=np.inf, _wave_list=None):
@@ -878,14 +877,19 @@ class SED:
                 # This exactly integrates up to 15th order polynomials on each interval, which
                 # should be more than plenty for the kind of smooth functions that might be used
                 # as an untabulated Bandpass or SED or when the SED has different flux_type.
-                edges, _, _ = utilities.combine_wave_list(self, bandpass)
-                half_width = 0.5 * np.diff(edges)
-                waves = edges[:-1, None] + half_width[:, None] * (1 + self._flux_nodes)
-                samples = (self(waves.ravel()) * bandpass(waves.ravel())).reshape(waves.shape)
-                return np.sum(half_width * np.sum(samples * self._flux_weights, axis=1))
+                _, weights = self._flux_samples(bandpass)
+                return np.sum(weights)
         else:
             return integ.int1d(lambda w: bandpass(w)*self(w),
                                bandpass.blue_limit, bandpass.red_limit)
+
+    def _flux_samples(self, bandpass):
+        """Return wavelengths and their contributions to the band integral.
+        """
+        self._check_bounds((bandpass.blue_limit, bandpass.red_limit))
+        edges, _, _ = utilities.combine_wave_list(self, bandpass)
+        waves, weights = integ.gauss_legendre_quadrature(edges)
+        return waves, weights * self(waves) * bandpass(waves)
 
     def calculateMagnitude(self, bandpass):
         """Return the `SED` magnitude through a `Bandpass` ``bandpass``.
@@ -1056,16 +1060,14 @@ class SED:
                                  .format(kw)))
 
         # Now actually start calculating things.
-        flux = self.calculateFlux(bandpass)
         if len(self.wave_list) > 0 or len(bandpass.wave_list) > 0:
-            w, _, _ = utilities.combine_wave_list(self, bandpass)
-            interpolant = (bandpass._tp.interpolant if hasattr(bandpass._tp, 'interpolant')
-                            else 'linear')
-            bp = _LookupTable(w, bandpass(w), interpolant)
-            R = lambda w: dcr.get_refraction(w, zenith_angle, **kwargs)
-            Rbar = bp.integrate_product(lambda w: self(w) * R(w)) / flux
-            V = bp.integrate_product(lambda w: self(w) * (R(w)-Rbar)**2) / flux
+            w, weights = self._flux_samples(bandpass)
+            R = dcr.get_refraction(w, zenith_angle, **kwargs)
+            flux = np.sum(weights)
+            Rbar = np.sum(weights * R) / flux
+            V = np.sum(weights * (R - Rbar)**2) / flux
         else:
+            flux = self.calculateFlux(bandpass)
             weight = lambda w: bandpass(w) * self(w)
             Rbar_kernel = lambda w: dcr.get_refraction(w, zenith_angle, **kwargs)
             Rbar = integ.int1d(lambda w: weight(w) * Rbar_kernel(w),
@@ -1099,21 +1101,14 @@ class SED:
         """
         if self.dimensionless:
             raise GalSimSEDError("Cannot calculate seeing moment ratio of dimensionless SED.", self)
-        flux = self.calculateFlux(bandpass)
         if len(self.wave_list) > 0 or len(bandpass.wave_list) > 0:
             # With three things multiplied together, we can't rely on integrate_product
             # being completely accurate if the waves are spaced too far apart, especially with
             # a power law being one of the factors.
-            # So make sure to include a uniform density of points along with the native sed and
-            # bandpass points. The error goes like dx**3, so 100 points should give relative
-            # errors of order ~few e-6.
-            w, _, _ = utilities.combine_wave_list([self, bandpass])
-            w = utilities.merge_sorted([w, np.linspace(w[0], w[-1], 100)])
-            interpolant = (bandpass._tp.interpolant if hasattr(bandpass._tp, 'interpolant')
-                            else 'linear')
-            bp = _LookupTable(w, bandpass(w), interpolant)
-            return bp.integrate_product(lambda w: self(w) * (w/base_wavelength)**(2*alpha)) / flux
+            w, weights = self._flux_samples(bandpass)
+            return np.sum(weights * (w/base_wavelength)**(2*alpha)) / np.sum(weights)
         else:
+            flux = self.calculateFlux(bandpass)
             weight = lambda w: bandpass(w) * self(w)
             kernel = lambda w: (w/base_wavelength)**(2*alpha)
             return integ.int1d(lambda w: weight(w) * kernel(w),

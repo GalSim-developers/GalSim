@@ -34,7 +34,6 @@ from .position import Position, _PositionD
 from ._utilities import lazy_property, doc_inherit
 from .gsparams import GSParams
 from .phase_psf import OpticalPSF, Aperture
-from .table import _LookupTable
 from .sum import Add, Sum
 from .errors import GalSimError, GalSimRangeError, GalSimSEDError, GalSimValueError
 from .errors import GalSimIncompatibleValuesError, GalSimNotImplementedError, galsim_warn
@@ -871,20 +870,20 @@ class ChromaticObject:
         Returns:
             the centroid of the integrated surface brightness profile, as a PositionD.
         """
-        # if either the Bandpass or self maintain a wave_list, evaluate integrand only at
-        # those wavelengths.
+        # If either the Bandpass or self has a wave_list, use Gauss-Legendre quadrature
+        # between successive wavelengths in the combined list.
         if len(bandpass.wave_list) > 0 or len(self.wave_list) > 0:
-            w, _, _ = utilities.combine_wave_list(self, bandpass)
-            objs = [self.evaluateAtWavelength(ww) for ww in w]
-            fluxes = np.array([o.flux for o in objs])
-            centroids = [o.centroid for o in objs]
-            xcentroids = np.array([c.x for c in centroids])
-            ycentroids = np.array([c.y for c in centroids])
-            bp = _LookupTable(w, bandpass(w), 'linear')
-            flux = bp.integrate_product(_LookupTable(w, fluxes, 'linear'))
-            xcentroid = bp.integrate_product(_LookupTable(w, fluxes * xcentroids, 'linear')) / flux
-            ycentroid = bp.integrate_product(_LookupTable(w, fluxes * ycentroids, 'linear')) / flux
-            return _PositionD(xcentroid, ycentroid)
+            edges, _, _ = utilities.combine_wave_list(self, bandpass)
+            waves, weights = integ.gauss_legendre_quadrature(edges)
+            flux = xmoment = ymoment = 0.
+            for wave, weight in zip(waves, weights * bandpass(waves)):
+                mono = self.evaluateAtWavelength(wave)
+                centroid = mono.centroid
+                weighted_flux = weight * mono.flux
+                flux += weighted_flux
+                xmoment += weighted_flux * centroid.x
+                ymoment += weighted_flux * centroid.y
+            return _PositionD(xmoment / flux, ymoment / flux)
         else:
             flux_integrand = lambda w: self.evaluateAtWavelength(w).flux * bandpass(w)
             def xcentroid_integrand(w):

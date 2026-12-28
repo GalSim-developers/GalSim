@@ -510,18 +510,11 @@ class SEDWeightedIntegrator(ChromaticIntegrator):
         # The product with a 2N-1 polynomial can thus be up to order 2N+5.
         # Normal Gauss-Legendre integration needs N+3 samples in this interval to exactly
         # integrate it, so we generate N+3 Gauss-Legendre nodes and weights in each interval.
-        gl_nodes, gl_weights = _leggauss(N+3)
-
-        # The gl_nodes are normalized for the range [-1,1]. Apply them to each interval.
         # The final waves array will have (len(edges)-1) * (N+3) values.
-        half_width = (0.5 * np.diff(edges))[:, None]
-        waves = (edges[:-1, None] + (1 + gl_nodes) * half_width).ravel()
+        waves, weights = gauss_legendre_quadrature(edges, N+3)
 
-        # Again, gl_weights are for an integral from -1..1.  We need to multiply them by
-        # half_width to get the right dlambda for the interval, and also by S(lambda) * T(lambda)
-        # so the weights integrate S*T dlambda.
-        weights = (half_width * gl_weights).ravel() * ref_sed(waves) * bandpass(waves)
-        return waves, weights
+        # Multiply by S(lambda) * T(lambda) so the weights integrate S*T dlambda.
+        return waves, weights * ref_sed(waves) * bandpass(waves)
 
     @staticmethod
     def _gaussian_rule(N, waves, weights):
@@ -684,6 +677,26 @@ def resolve_integrator(integrator, obj, bandpass):
 
 
 _leggauss = LRU_Cache(np.polynomial.legendre.leggauss)
+
+
+def gauss_legendre_quadrature(edges, n=8):
+    """Return Gauss-Legendre nodes and weights for each interval between successive edges.
+
+    Parameters:
+        edges:  An increasing array of interval boundaries.
+        n:      Number of nodes per interval. [default: 8]
+
+    Returns:
+        Two one-dimensional arrays of nodes and weights in interval order.
+    """
+    # The gl_nodes are normalized for the range [-1,1]. Apply them to each interval.
+    gl_nodes, gl_weights = _leggauss(n)
+    half_width = 0.5 * np.diff(edges)[:, None]
+    waves = edges[:-1, None] + half_width * (1 + gl_nodes)
+
+    # Again, gl_weights are for an integral from -1..1.  We need to multiply them by
+    # half_width to get the right dlambda for the interval.
+    return waves.ravel(), (half_width * gl_weights).ravel()
 
 
 def gq_annulus_points(r_outer, r_inner, n_rings, n_spokes):
