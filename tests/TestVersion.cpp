@@ -39,7 +39,7 @@ void TestVersion()
 
     // Finally, there is a function that returns the version as a string.
     char str[80];
-    std::sprintf(str, "%d.%d.%d", major, minor, rev);
+    std::snprintf(str, sizeof(str), "%d.%d.%d", major, minor, rev);
     AssertEqual(galsim::version(), str);
 
     // And run the inline check as well.
