@@ -29,6 +29,10 @@ API Changes
   The default behavior is the same, but now ``iimult=None`` turns off the intermediate
   InterpolatedImage usage for non-separable profiles, whereas before ``iimult=None`` was
   equivalent to ``iimult=1`` (which is the new default value).
+- While the new default integrator (`SEDWeightedIntegrator`, see below) is likely more
+  accurate for most use cases, it could be worse for high-dispersion optics like grism
+  simulations. Users with such applications should carefully evaluate which integrator is
+  most appropriate.
 
 
 Config Updates
@@ -62,7 +66,7 @@ Performance Improvements
 - Increased the accuracy of `ChromaticObject.calculateFlux` when exactly one of the SED or
   bandpass is tabulated and when fast=False.
 - Switched the default ``integrator`` for chromatic drawing to use `SEDWeightedIntegrator`,
-  which is much more accurate than any of the previous options.
+  which is much more accurate than any of the previous options for typical usage.
 - Increased the accuracy of all integrated chromatic drawing (i.e. not using photon shooting)
   to normalize the final image to have the correct flux.
 
