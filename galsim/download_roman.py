@@ -523,7 +523,7 @@ def convert_wcs(data_info, output_dir, constants, logger):
         # For now this is all just relative to the telescope coordinates.
         center = coord.CelestialCoord(v2_center*coord.arcsec, v3_center*coord.arcsec)
 
-        # Fit a Tan-SIP WCS to the (x,y) -> (u,v) mappnig.
+        # Fit a Tan-SIP WCS to the (x,y) -> (u,v) mapping.
         # With order=5, the max error relative to the original CRDS mapping is about 5e-8 arcsec.
         wcs = FittedSIPWCS(x, y, np.deg2rad(v2/3600), np.deg2rad(v3/3600),
                            order=5, center=center)

@@ -271,7 +271,7 @@ def getPSF(SCA, bandpass,
     if not isinstance(wavelength, (Bandpass, float, type(None))):
         raise TypeError("wavelength should either be a Bandpass, float, or None.")
 
-    # If this is a wcs from getWCS(), it has boresight and telescopy_PA as attributes,
+    # If this is a wcs from getWCS(), it has boresight and telescope_PA as attributes,
     # which we can use here.
     if boresight is None and telescope_PA is None:
         boresight = getattr(wcs, 'boresight', None)

@@ -78,7 +78,7 @@ to quantities measured in units of e-/pixel, but for some detector non-idealitie
 to keep in mind that it is voltage that is sensed.
 
 Many of these constants require running ``galsim_download_roman`` before they will be
-accessibly. See `Downloading the Roman PSF data` for details.
+accessible. See `Downloading the Roman PSF data` for details.
 
 gain
     The gain for all SCAs (sensor chip assemblies) is expected to be the roughly the same,
@@ -203,8 +203,8 @@ charge_diffusion
     Roman.  Units: pixels.
 
 max_sun_angle
-    The maximum allowed angle from the telescope solar panels to the sun in degrees.
-    The telescope noramlly tries to aim near 90 degrees from the sun, so the solar panels
+    The maximum allowed angle from the telescope solar panels to the sun as a `galsim.Angle`.
+    The telescope normally tries to aim near 90 degrees from the sun, so the solar panels
     on the side of the telescope aim towards the sun. We use this to check if an observation
     is allowed for a given date.
 

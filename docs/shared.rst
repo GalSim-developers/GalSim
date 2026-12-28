@@ -328,11 +328,11 @@ Roman_throughputs.npz
     Roman throughputs for all the Roman bands in a single file.
 
 Roman_wcs.fits
-    Use ``galsim.roman.getWCS(world_pos, SCA=sca)``
+    Use ``galsim.roman.getWCS(world_pos, SCAs=sca)``
 
-    TAN-SIP WCS solutions for each the telescope fram coordinates based on CRDS distortion
-    references. The `getWCS` function applies the appropriate pointing and roll for a
-    particular observation.
+    TAN-SIP WCS solutions for each SCA in the telescope frame coordinates based on CRDS
+    distortion references. The `getWCS` function applies the appropriate pointing and roll
+    for a particular observation.
 
 Roman_sky_spectra.npz
     Use ``galsim.roman.getSkyLevel(bandpass, world_pos)``

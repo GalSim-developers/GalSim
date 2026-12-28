@@ -244,7 +244,7 @@ def getWCS(world_pos=None, *, date=None, SCAs=None, boresight=None, telescope_PA
         # pixel scale, a rotation, and the average field distortion. We just need to adjust
         # the rotation part now based on telescope_PA.
         #
-        # Naively, we could rotating by telescope_PA by multiplying a rotation matrix to the
+        # Naively, we could rotate by telescope_PA by multiplying a rotation matrix to the
         # current cd matrix, but that's not quite right, since telescope_PA is defined at the
         # boresight, not sky_center. Because of spherical geometry, the correct rotation to
         # apply at sky_center (which is what we need for the cd matrix) is a little different.
@@ -262,7 +262,7 @@ def getWCS(world_pos=None, *, date=None, SCAs=None, boresight=None, telescope_PA
         wcs = GSFitsWCS(_data=(telescope_wcs.wcs_type, telescope_wcs.crpix, cd, sky_center,
                                telescope_wcs.pv, telescope_wcs.ab, telescope_wcs.abp))
 
-        # We also attech boresight and telescopy_PA as attributes, which may be used by
+        # We also attach boresight and telescope_PA as attributes, which may be used by
         # getPSF() to rotate the PSF properly.
         wcs.boresight = boresight
         wcs.telescope_PA = telescope_PA

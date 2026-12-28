@@ -74,9 +74,6 @@ def getBandpasses(AB_zeropoint=True, default_thin_trunc=True, include_all_bands=
     angle at some level.  This is more important for the grism than for the imaging, so currently
     this effect is not included in the Roman bandpasses in GalSim.
 
-    The bandpass throughput file is translated from a spreadsheet Roman_effarea_20201130.xlsx at
-    https://roman.gsfc.nasa.gov/science/WFI_technical.html.
-
     Example::
 
         >>> roman_bandpasses = galsim.roman.getBandpasses()
