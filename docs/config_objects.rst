@@ -64,7 +64,7 @@ PSF Types
     * ``aberrations`` = *list* (optional) This is an alternative way to specify the above aberrations.  You can just give them as a list of values using the Noll convention for the ordering (starting at Noll index 1, since there is no 0).  With this syntax, you may go to as high order as you want.
     * ``circular_pupil`` = *bool_value* (default = True) Whether the pupil should be circular (True, the default) or square (False).
     * ``obscuration`` = *float_value* (default = 0) The linear dimension of a central obscuration as a fraction of the pupil linear dimension.
-    * ``interpolant`` = *str_value* (default = 'quintic') Which interpolant to use for the constructed InterpolatedImage object describing the PSF profile.
+    * ``interpolant`` = *str_value* (default = 'lanczos7') Which interpolant to use for the constructed InterpolatedImage object describing the PSF profile.
     * ``oversampling`` = *float_value* (default = 1.5) How much oversampling of the internal image is needed relative to the Nyquist scale of the corresponding Airy profile.  The more aberrated the PSF, the higher this needs to be.
     * ``pad_factor`` = *float_value* (default = 1.5) How much padding to put around the edge of the internal image of the PSF.
     * ``suppress_warning`` = *bool_value* (default = False) Whether to suppress warnings about possible aliasing problems due to the choices of ``oversampling`` and ``pad_factor``.
@@ -122,14 +122,14 @@ Galaxy Types
 
     * ``index`` = *int_value* (default = 'Sequence' from 0 to ``real_catalog.nobjects``-1; only one of ``id`` or ``index`` may be specified)  Which item in the catalog to use. Special: If ``index`` is either a 'Sequence' or 'Random' and ``last`` or ``max`` (respectively) is not specified, then it is automatically set to ``real_catalog.nobjects-1``.
     * ``id`` = *str_value* (only one of ``id`` or ``index`` may be specified)  The ID in the catalog of the object to use.
-    * ``x_interpolant`` = *str_value* (default = 'Quintic')  What to use for interpolating between pixel centers.  Options are 'Nearest', 'Linear', 'Cubic', 'Quintic', 'Sinc', or 'LanczosN', where the 'N' after 'Lanczos' should be replaced with the integer order to use for the Lanczos filter.
+    * ``x_interpolant`` = *str_value* (default = 'Sinc')  What to use for interpolating between pixel centers.  Options are 'Nearest', 'Linear', 'Cubic', 'Quintic', 'Sinc', or 'LanczosN', where the 'N' after 'Lanczos' should be replaced with the integer order to use for the Lanczos filter.
     * ``k_interpolant`` = *str_value* (default = 'Quintic')  What to use for interpolating between pixel centers in Fourier space, for convolution.  Options are 'Nearest', 'Linear', 'Cubic', 'Quintic', 'Sinc', or 'LanczosN', where the 'N' after 'Lanczos' should be replaced with the integer order to use for the Lanczos filter.  See docstring for this class for caveats about changing this parameter.
     * ``flux`` = *float_value* (default = catalog value) If set, this works as described below.  However, 'RealGalaxy' has a different default.  If ``flux`` is omitted, the flux of the actual galaxy in the catalog is used.
     * ``pad_factor`` = *float_value* (default = 4) Amount of zero-padding to use around the image when creating the InterpolatedImage.  See docstring for this class for caveats about changing this parameter.
     * ``noise_pad_size`` = *float* (optional) If provided, then the original image is padded to a larger image of this size using the noise profile of the original image.  This is important if you are using ``noise.whiten`` or ``noise.symmetrize``.  You want to make sure the image has the original noise all the way to the edge of the postage stamp.  Otherwise, the edges will have the wrong noise profile.
     * ``num`` = *int_value* (default = 0)  If ``input.real_catalog`` is a list, this indicates which number catalog to use.
 
-* 'RealGalaxyOriginal'  This is the same as 'RealGalaxy' except that the profile is _not_ deconvolved by the original PSF.  So this is the galaxy *as observed* in the original image. This requires that ``input.real_catalog`` be specified and uses the same fields as 'RealGalaxy'.  This may be more useful than the deconvolved version.  For example, unlike 'RealGalaxy', it can be drawn with photon shooting (``image.draw_method = 'phot'``).
+* 'RealGalaxyOriginal'  This is the same as 'RealGalaxy' except that the profile is _not_ deconvolved by the original PSF.  So this is the galaxy *as observed* in the original image. This requires that ``input.real_catalog`` be specified and uses the same fields as 'RealGalaxy', with ``x_interpolant`` defaulting to 'Lanczos15'.  This may be more useful than the deconvolved version.  For example, unlike 'RealGalaxy', it can be drawn with photon shooting (``image.draw_method = 'phot'``).
 * 'COSMOSGalaxy'  Either a real or parametric galaxy from the COSMOS catalog. This requires that ``input.cosmos_catalog`` be specified and uses the following fields:
 
     * ``index`` = *int_value* (default = 'Sequence' from 0 to ``cosmos_catalog.nobjects``-1)  Which item in the catalog to use. Special: If ``index`` is either a 'Sequence' or 'Random' and ``last`` or ``max`` (respectively) is not specified, then it is automatically set to ``real_catalog.nobjects-1``.
@@ -194,7 +194,7 @@ Generic Types
 * 'InterpolatedImage'  A profile described simply by a provided image (given in a fits file).
 
     * ``image`` = *str_value* (required)  The file name from which to read the image.
-    * ``x_interpolant`` = *str_value* (default = 'Quintic')  What to use for interpolating between pixel centers.  Options are 'Nearest', 'Linear', 'Cubic', 'Quintic', 'Sinc', or 'LanczosN', where the 'N' after 'Lanczos' should be replaced with the integer order to use for the Lanczos filter.
+    * ``x_interpolant`` = *str_value* (default = 'Lanczos7')  What to use for interpolating between pixel centers.  Options are 'Nearest', 'Linear', 'Cubic', 'Quintic', 'Sinc', or 'LanczosN', where the 'N' after 'Lanczos' should be replaced with the integer order to use for the Lanczos filter.
     * ``k_interpolant`` = *str_value* (default = 'Quintic')  What to use for interpolating between pixel centers in Fourier space, for convolution.  Options are 'Nearest', 'Linear', 'Cubic', 'Quintic', 'Sinc', or 'LanczosN', where the 'N' after 'Lanczos' should be replaced with the integer order to use for the Lanczos filter.  See docstring for this class for caveats about changing this parameter.
     * ``normalization`` = *str_value* (default = 'flux')  What normalization to assume for the input image.  Options are ('flux' or 'f') or ('surface brightness' or 'sb').
     * ``scale`` = *float_value* (default = 'GS_SCALE' entry from the fits header, or 1 if not present)  What pixel scale to use for the image pixels.

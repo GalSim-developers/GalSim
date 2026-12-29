@@ -132,7 +132,7 @@ class RealGalaxy(GSObject):
         x_interpolant:          Either an `Interpolant` instance or a string indicating which
                                 real-space interpolant should be used.  Options are 'nearest',
                                 'sinc', 'linear', 'cubic', 'quintic', or 'lanczosN' where N should
-                                be the integer order to use. [default: galsim.Quintic()]
+                                be the integer order to use. [default: galsim.SincInterpolant()]
         k_interpolant:          Either an `Interpolant` instance or a string indicating which
                                 k-space interpolant should be used.  Options are 'nearest', 'sinc',
                                 'linear', 'cubic', 'quintic', or 'lanczosN' where N should be the
