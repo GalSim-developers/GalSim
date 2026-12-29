@@ -2098,7 +2098,7 @@ class OpticalPSF(GSObject):
         if '_psf' in self.__dict__:
             self._stepk = self._psf.stepk
             self._maxk = self._psf.maxk
-            del self._psf
+            self.__dict__.pop('_psf', None)
 
     @doc_inherit
     def withFlux(self, flux):
