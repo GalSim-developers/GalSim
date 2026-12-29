@@ -2308,6 +2308,16 @@ def test_ChromaticOpticalPSF(run_slow):
     np.testing.assert_array_equal(obj.drawImage(small_bp, image=image.copy()).array,
                                   image.array)
 
+    # Atmospheric samples share the same optical PSF. Keep it cached by default.
+    atm = galsim.ChromaticAtmosphere(mono, base_wavelength=lam, zenith_angle=zenith_angle)
+    obj = galsim.Convolve(star, atm)
+    obj.drawImage(small_bp, nx=24, ny=24, scale=scale)
+    assert '_psf' in mono.__dict__
+
+    # Use a different integrator to draw the samples again with low_mem enabled.
+    obj.drawImage(small_bp, nx=24, ny=24, scale=scale, integrator='trapezoidal', low_mem=True)
+    assert '_psf' not in mono.__dict__
+
     # And some invalid options.
     with assert_raises(galsim.GalSimIncompatibleValuesError):
         galsim.ChromaticOpticalPSF(lam=lam, diam=diam, aberrations=aberrations, lam_over_diam=0.02)
