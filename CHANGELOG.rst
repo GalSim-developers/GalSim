@@ -44,3 +44,5 @@ Bug Fixes
   negative values. (#1352)
 - Fixed a number of places where GalSim implicitly assumed that profiles have positive flux,
   including photon shooting, real-space convolution, and size measurements. (#1352)
+- Fixed a possible bug in memory allocation where very large ints could overflow, leading
+  to a bus error.
