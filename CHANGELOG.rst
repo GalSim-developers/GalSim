@@ -33,6 +33,10 @@ New Features
 Performance Improvements
 ------------------------
 
+- Added low_mem=True option for draw functions, which directs GalSim to try to keep memory as
+  low as possible by releasing temporary data built as part of the draw process as soon as they
+  aren't needed. For profiles that are not going to be reused, this can keep memory
+  lower at little to no cost in runtime.
 
 
 Bug Fixes
