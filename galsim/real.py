@@ -305,7 +305,8 @@ class RealGalaxy(GSObject):
             # most things, but the default calculation for stepk would give it an
             # impractically fine Fourier grid spacing. Just use the Nyquist spacing.
             psf_stepk = 2*np.pi / (self.psf_image.scale * max(self.psf_image.array.shape))
-            gal_stepk = 2*np.pi / (self.gal_image.scale * max(self.gal_image.array.shape))
+            gal_scale = self.gal_image.wcs.maxLinearScale(image_pos=self.gal_image.true_center)
+            gal_stepk = 2*np.pi / (gal_scale * max(self.gal_image.array.shape))
             gal_stepk = min(gal_stepk, psf_stepk)
             # The sinc-interpolated PSF is zero past the native Nyquist frequency.
             # (Let InterpolatedImage figure out a good maxk for the galaxy.)
