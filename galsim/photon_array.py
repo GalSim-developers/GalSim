@@ -940,9 +940,11 @@ class FRatioAngles(PhotonOp):
         # Generate azimuthal angles for the photons
         phi = gen.uniform(0, 2*np.pi, size=n_photons)
 
-        # Generate inclination angles for the photons, which are uniform in sin(theta) between
-        # the sine of the obscuration angle and the sine of the pupil radius
-        sintheta = gen.uniform(np.sin(obscuration_angle), np.sin(pupil_angle), size=n_photons)
+        # Generate inclination angles for the photons, which are uniform in sin^2(theta) between
+        # the obscuration angle and the pupil radius (uniform brightness on a flat focal plane)
+        sintheta = gen.uniform(np.sin(obscuration_angle)**2, np.sin(pupil_angle)**2,
+                               size=n_photons)
+        np.sqrt(sintheta, out=sintheta)
 
         # Assign the directions to the arrays. In this class the convention for the
         # zero of phi does not matter but it would if the obscuration is dependent on

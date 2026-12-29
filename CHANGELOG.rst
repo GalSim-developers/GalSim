@@ -44,3 +44,5 @@ Bug Fixes
   negative values. (#1352)
 - Fixed a number of places where GalSim implicitly assumed that profiles have positive flux,
   including photon shooting, real-space convolution, and size measurements. (#1352)
+- Fixed `FRatioAngles` to sample the pupil with uniform brightness. Previously, there were too
+  many photons with small inclination angles.

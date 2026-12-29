@@ -524,23 +524,22 @@ def test_photon_angles():
                                      "Inclination angles outside possible range")
 
     # Compare these slopes with the expected distributions (uniform in azimuth
-    # over all azimiths and uniform in sin(inclination) over the range of
-    # allowed inclinations
+    # over all azimiths and uniform in sin^2(inclination) over the range of
+    # allowed inclinations, which corresponds to a uniform brightness of the pupil)
     # Only test this for the last one, so we make sure we have a deterministic result.
     # (The above tests should be reliable even for the default rng.)
     phi_histo, phi_bins = np.histogram(phi, bins=100)
-    sintheta_histo, sintheta_bins = np.histogram(sintheta, bins=100)
+    sinsq_histo, sinsq_bins = np.histogram(sintheta**2, bins=100)
     phi_ref = float(np.sum(phi_histo))/phi_histo.size
-    sintheta_ref = float(np.sum(sintheta_histo))/sintheta_histo.size
+    sinsq_ref = float(np.sum(sinsq_histo))/sinsq_histo.size
 
     chisqr_phi = np.sum(np.square(phi_histo - phi_ref)/phi_ref) / phi_histo.size
-    chisqr_sintheta = np.sum(np.square(sintheta_histo - sintheta_ref) /
-                             sintheta_ref) / sintheta_histo.size
+    chisqr_sinsq = np.sum(np.square(sinsq_histo - sinsq_ref)/sinsq_ref) / sinsq_histo.size
 
     print('chisqr_phi = ',chisqr_phi)
-    print('chisqr_sintheta = ',chisqr_sintheta)
+    print('chisqr_sinsq = ',chisqr_sinsq)
     assert 0.9 < chisqr_phi < 1.1, "Distribution in azimuth is not nearly uniform"
-    assert 0.9 < chisqr_sintheta < 1.1, "Distribution in sin(inclination) is not nearly uniform"
+    assert 0.9 < chisqr_sinsq < 1.1, "Distribution in sin^2(inclination) is not nearly uniform"
 
     # Try some invalid inputs
     assert_raises(ValueError, galsim.FRatioAngles, fratio=-0.3)
