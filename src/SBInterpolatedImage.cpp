@@ -474,7 +474,7 @@ namespace galsim {
         const int m = im.getNCol();
         const int n = im.getNRow();
         T* ptr = im.getData();
-        int skip = im.getNSkip();
+        ptrdiff_t skip = im.getNSkip();
         assert(im.getStep() == 1);
         const double SMALL = 10.*std::numeric_limits<double>::epsilon();
 
@@ -663,7 +663,7 @@ namespace galsim {
         const int m = im.getNCol();
         const int n = im.getNRow();
         T* ptr = im.getData();
-        int skip = im.getNSkip();
+        ptrdiff_t skip = im.getNSkip();
         assert(im.getStep() == 1);
 
         // In this version every _xInterp.xval call is different, so there's not really any
@@ -776,7 +776,7 @@ namespace galsim {
         const int n = im.getNRow();
         std::complex<T>* ptr = im.getData();
         assert(im.getStep() == 1);
-        int skip = im.getNSkip();
+        ptrdiff_t skip = im.getNSkip();
         checkK();
         const double SMALL = 10.*std::numeric_limits<double>::epsilon();
 
@@ -946,7 +946,7 @@ namespace galsim {
         const int m = im.getNCol();
         const int n = im.getNRow();
         std::complex<T>* ptr = im.getData();
-        int skip = im.getNSkip();
+        ptrdiff_t skip = im.getNSkip();
         assert(im.getStep() == 1);
         checkK();
 

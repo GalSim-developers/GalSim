@@ -531,8 +531,8 @@ namespace hsm {
         int ymin = data.getYMin();
         int nx = data.getNCol();
         int ny = data.getNRow();
-        int sx = data.getStep();
-        int sy = data.getStride();
+        ptrdiff_t sx = data.getStep();
+        ptrdiff_t sy = data.getStride();
         MatrixXd psi_x(nx, max_order+1);
         MatrixXd psi_y(ny, max_order+1);
 
@@ -743,7 +743,7 @@ namespace hsm {
 
             const double* imageptr = data.getPtr(ix1,y);
             assert(imageptr < data.getMaxPtr());
-            const int step = data.getStep();
+            const ptrdiff_t step = data.getStep();
             double x_x0 = ix1 - x0;
             const double* mxxptr = Minv_xx__x_x0__x_x0.data() + ix1-xmin;
             for(int x=ix1;x<=ix2;++x,x_x0+=1.,imageptr+=step) {

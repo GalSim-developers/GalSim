@@ -47,8 +47,8 @@ namespace galsim {
     {
         const T* ptr = image.getData();
         if (ptr) {
-            const int skip = image.getNSkip();
-            const int step = image.getStep();
+            const ptrdiff_t skip = image.getNSkip();
+            const ptrdiff_t step = image.getStep();
             const int nrow = image.getNRow();
             const int ncol = image.getNCol();
             if (step == 1) {
@@ -74,8 +74,8 @@ namespace galsim {
     {
         const T* ptr = image.getData();
         if (ptr) {
-            const int skip = image.getNSkip();
-            const int step = image.getStep();
+            const ptrdiff_t skip = image.getNSkip();
+            const ptrdiff_t step = image.getStep();
             const int xmin = image.getXMin();
             const int xmax = image.getXMax();
             const int ymin = image.getYMin();
@@ -103,8 +103,8 @@ namespace galsim {
     {
         T* ptr = image.getData();
         if (ptr) {
-            const int skip = image.getNSkip();
-            const int step = image.getStep();
+            const ptrdiff_t skip = image.getNSkip();
+            const ptrdiff_t step = image.getStep();
             const int nrow = image.getNRow();
             const int ncol = image.getNCol();
             if (step == 1) {
@@ -134,13 +134,13 @@ namespace galsim {
             if (!image1.getBounds().isSameShapeAs(image2.getBounds()))
                 throw ImageError("transform_pixel image bounds are not same shape");
 
-            const int skip1 = image1.getNSkip();
-            const int step1 = image1.getStep();
+            const ptrdiff_t skip1 = image1.getNSkip();
+            const ptrdiff_t step1 = image1.getStep();
             const int nrow = image1.getNRow();
             const int ncol = image1.getNCol();
             const T2* ptr2 = image2.getData();
-            const int skip2 = image2.getNSkip();
-            const int step2 = image2.getStep();
+            const ptrdiff_t skip2 = image2.getNSkip();
+            const ptrdiff_t step2 = image2.getStep();
             if (step1 == 1 && step2 == 1) {
                 for (int j=0; j<nrow; j++, ptr1+=skip1, ptr2+=skip2)
                     for (int i=0; i<ncol; i++, ++ptr1, ++ptr2) *ptr1 = f(*ptr1,T1(*ptr2));

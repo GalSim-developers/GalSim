@@ -230,7 +230,7 @@ namespace galsim {
         const int m = im.getNCol();
         const int n = im.getNRow();
         T* ptr = im.getData();
-        int skip = im.getNSkip();
+        ptrdiff_t skip = im.getNSkip();
         assert(im.getStep() == 1);
         for (int j=0; j<n; ++j,y0+=dy,ptr+=skip) {
             double x = x0;
@@ -250,7 +250,7 @@ namespace galsim {
         const int m = im.getNCol();
         const int n = im.getNRow();
         T* ptr = im.getData();
-        int skip = im.getNSkip();
+        ptrdiff_t skip = im.getNSkip();
         assert(im.getStep() == 1);
         for (int j=0; j<n; ++j,x0+=dxy,y0+=dy,ptr+=skip) {
             double x = x0;
@@ -271,7 +271,7 @@ namespace galsim {
         const int m = im.getNCol();
         const int n = im.getNRow();
         std::complex<T>* ptr = im.getData();
-        int skip = im.getNSkip();
+        ptrdiff_t skip = im.getNSkip();
         assert(im.getStep() == 1);
         for (int j=0; j<n; ++j,ky0+=dky,ptr+=skip) {
             double kx = kx0;
@@ -291,7 +291,7 @@ namespace galsim {
         const int m = im.getNCol();
         const int n = im.getNRow();
         std::complex<T>* ptr = im.getData();
-        int skip = im.getNSkip();
+        ptrdiff_t skip = im.getNSkip();
         assert(im.getStep() == 1);
         for (int j=0; j<n; ++j,kx0+=dkxy,ky0+=dky,ptr+=skip) {
             double kx = kx0;
@@ -454,7 +454,7 @@ namespace galsim {
         const int m = im.getNCol();
         const int n = im.getNRow();
         T* ptr = im.getData();
-        int skip = im.getNSkip();
+        ptrdiff_t skip = im.getNSkip();
         assert(im.getStep() == 1);
 
         // m1 is the number of columns left of x==0
@@ -472,7 +472,7 @@ namespace galsim {
 
         // Use those values to fill the original image.
         T* qptr = q.getData() + n1*q.getStride() + m1;
-        int qskip = -q.getStride() + (m1-m2-1);
+        ptrdiff_t qskip = -q.getStride() + (m1-m2-1);
         assert(q.getStep() == 1);
         for (int j=0; j<n1; ++j,ptr+=skip,qptr+=qskip) {
             for (int i=0; i<m1; ++i) *ptr++ = *qptr--;
