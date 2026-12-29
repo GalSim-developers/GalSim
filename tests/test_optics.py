@@ -874,6 +874,22 @@ def test_low_mem():
     assert '_psf' not in psf.__dict__
     assert '_psf' not in psf2.__dict__
 
+    # The normal behavior is to keep the structures used to enable photon shooting.
+    # Here this is _sbii and _psf in source and psf respectively.
+    source = galsim.InterpolatedImage(im)
+    rng = galsim.BaseDeviate(1234)
+    expected = source.drawImage(im.copy(), method='phot', n_photons=201, maxN=100,
+                                photon_ops=[psf], rng=rng.duplicate())
+    assert '_sbii' in source.__dict__
+    assert '_psf' in psf.__dict__
+
+    # Low-memory shooting releases both caches and gives the same image.
+    actual = source.drawImage(im.copy(), method='phot', n_photons=201, maxN=100,
+                              photon_ops=[psf], rng=rng.duplicate(), low_mem=True)
+    np.testing.assert_array_equal(actual.array, expected.array)
+    assert '_sbii' not in source.__dict__
+    assert '_psf' not in psf.__dict__
+
 
 @timer
 def test_ne():

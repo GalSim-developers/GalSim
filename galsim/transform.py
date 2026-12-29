@@ -591,6 +591,8 @@ class Transformation(GSObject):
         self._original._drawReal(image, jac, (dx, dy), flux_scaling)
 
     def _shoot(self, photons, rng):
+        if _low_mem.get():
+            super()._free_mem()
         self._original._shoot(photons, rng)
         photons.x, photons.y = self._fwd(photons.x, photons.y)
         photons.x += self._dx

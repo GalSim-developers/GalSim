@@ -118,6 +118,15 @@ def test_low_mem():
     assert obj.maxk == maxk
     assert '_sbp' not in obj.__dict__
 
+    # Only one summand shoots the final photon, but both should release their shooting data.
+    other = galsim.RandomKnots(100, half_light_radius=0.5, rng=galsim.BaseDeviate(5678))
+    pair = obj + other
+    image = galsim.ImageF(16, 16, scale=1.)
+    image.setCenter(0, 0)
+    pair.drawPhot(image, n_photons=101, maxN=100, rng=galsim.BaseDeviate(1234), low_mem=True)
+    assert '_sbp' not in obj.__dict__
+    assert '_sbp' not in other.__dict__
+
 
 @timer
 def test_knots_valid_inputs():

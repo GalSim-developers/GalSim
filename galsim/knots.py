@@ -281,6 +281,8 @@ class RandomKnots(GSObject):
 
     def _shoot(self, photons, rng):
         self._sbp.shoot(photons._pa, rng._rng)
+        if _low_mem.get():
+            self._free_mem()
 
     def _drawKImage(self, image, jac=None):
         _jac = 0 if jac is None else jac.__array_interface__['data'][0]

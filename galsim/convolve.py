@@ -411,6 +411,8 @@ class Convolution(GSObject):
             raise GalSimError("Cannot use real_space convolution for >2 profiles")
 
     def _shoot(self, photons, rng):
+        if _low_mem.get():
+            super()._free_mem()
         self.obj_list[0]._shoot(photons, rng)
         # It may be necessary to shuffle when convolving because we do not have a
         # gaurantee that the convolvee's photons are uncorrelated, e.g., they might

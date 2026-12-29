@@ -2081,6 +2081,8 @@ class OpticalPSF(GSObject):
 
     def _shoot(self, photons, rng):
         self._psf._shoot(photons, rng)
+        if _low_mem.get():
+            self._free_mem()
 
     def _drawKImage(self, image, jac=None):
         self._psf._drawKImage(image, jac)

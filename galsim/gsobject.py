@@ -1808,7 +1808,7 @@ class GSObject:
             added_photons, photons = prof.drawPhot(imview, gain, add_to_image,
                                                    n_photons, rng, max_extra_noise, poisson_flux,
                                                    sensor, photon_ops, maxN,
-                                                   orig_center, local_wcs)
+                                                   orig_center, local_wcs, low_mem=low_mem)
         else:
             # If not using phot, but doing sensor, then make a copy.
             if sensor is not None:
@@ -2307,7 +2307,7 @@ class GSObject:
     def drawPhot(self, image, gain=1., add_to_image=False,
                  n_photons=0, rng=None, max_extra_noise=0., poisson_flux=None,
                  sensor=None, photon_ops=(), maxN=None, orig_center=_PositionI(0,0),
-                 local_wcs=None, surface_ops=None):
+                 local_wcs=None, surface_ops=None, low_mem=False):
         """
         Draw this profile into an `Image` by shooting photons.
 
@@ -2369,6 +2369,8 @@ class GSObject:
             orig_center:    The position of the image center in the original image coordinates.
                             [default: (0,0)]
             local_wcs:      The local wcs in the original image. [default: None]
+            low_mem:        Release intermediate shooting data for this profile and profiles in
+                            photon_ops during the final batch of photons. [default: False]
 
         Returns:
             (added_flux, photons) where:
@@ -2424,22 +2426,25 @@ class GSObject:
             # Shoot at most maxN at a time
             thisN = min(maxN, Nleft)
 
-            try:
-                photons = self.shoot(thisN, rng)
-            except (GalSimError, NotImplementedError) as e:
-                raise GalSimNotImplementedError(
-                        "Unable to draw this GSObject with photon shooting.  Perhaps it "
-                        "is a Deconvolve or is a compound including one or more "
-                        "Deconvolve objects.\nOriginal error: %r"%(e))
+            # Only do the low_mem freeing step on the last pass if we are using maxN.
+            # We'll need all the temporary things for each pass through this loop.
+            with _drawing_context(low_mem and thisN == Nleft):
+                try:
+                    photons = self.shoot(thisN, rng)
+                except (GalSimError, NotImplementedError) as e:
+                    raise GalSimNotImplementedError(
+                            "Unable to draw this GSObject with photon shooting.  Perhaps it "
+                            "is a Deconvolve or is a compound including one or more "
+                            "Deconvolve objects.\nOriginal error: %r"%(e))
 
-            if g != 1. or thisN != Ntot:
-                photons.scaleFlux(g * thisN / Ntot)
+                if g != 1. or thisN != Ntot:
+                    photons.scaleFlux(g * thisN / Ntot)
 
-            if image.scale != 1.:
-                photons.scaleXY(1./image.scale)  # Convert x,y to image coords if necessary
+                if image.scale != 1.:
+                    photons.scaleXY(1./image.scale)  # Convert x,y to image coords if necessary
 
-            for op in photon_ops:
-                op.applyTo(photons, local_wcs, rng)
+                for op in photon_ops:
+                    op.applyTo(photons, local_wcs, rng)
 
             if image.dtype in (np.float32, np.float64):
                 added_flux += sensor.accumulate(photons, image, orig_center, resume=resume)

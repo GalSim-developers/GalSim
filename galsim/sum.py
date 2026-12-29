@@ -312,6 +312,8 @@ class Sum(GSObject):
                 image += im1
 
     def _shoot(self, photons, rng):
+        if _low_mem.get():
+            super()._free_mem()
         # We probabilistically choose a component for each photon based on the
         # relative absolute flux density of that component.
         comp_flux = np.array([obj.positive_flux + obj.negative_flux for obj in self._obj_list])
@@ -338,6 +340,9 @@ class Sum(GSObject):
             use = (use_k == kk)  # True for each photon where this is the object to shoot from
             this_n = np.sum(use)
             if this_n == 0:
+                # This component may have been used in an earlier batch.
+                if _low_mem.get():
+                    obj._free_mem()
                 continue
             temp = PhotonArray(this_n)
             temp._copyFrom(photons, slice(None), use, do_xy=False, do_flux=False)
