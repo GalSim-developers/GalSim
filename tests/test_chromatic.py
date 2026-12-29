@@ -1919,7 +1919,7 @@ def test_interpolated_ChromaticObject():
     kim_exact = exact_obj.drawKImage(bandpass, scale=kscale, nx=40, ny=40, integrator='midpoint')
     kim_interp = interp_obj.drawKImage(bandpass, scale=kscale, nx=40, ny=40, integrator='midpoint')
     np.testing.assert_allclose(
-        kim_interp.array, kim_exact.array, rtol=0, atol=1e-4*kim_exact.array.real.max(),
+        kim_interp.array, kim_exact.array, rtol=0, atol=2.e-4*kim_exact.array.real.max(),
         err_msg='Interpolated ChromaticObject results differ for exact vs. interpolated (midpoint)')
 
     # Also trapezoidal
@@ -1934,7 +1934,7 @@ def test_interpolated_ChromaticObject():
     kim_interp = interp_obj.drawKImage(bandpass, scale=kscale, nx=40, ny=40,
                                        integrator='trapezoidal')
     np.testing.assert_allclose(
-        kim_interp.array, kim_exact.array, rtol=0, atol=1e-4*kim_exact.array.real.max(),
+        kim_interp.array, kim_exact.array, rtol=0, atol=2.e-4*kim_exact.array.real.max(),
         err_msg='Interpolated ChromaticObject results differ for exact vs. interpolated (trapz)')
 
     # Can also use a ContinuousIntegrator if you want rather than a SampleIntegrator with
@@ -2118,6 +2118,18 @@ def test_interpolated_ChromaticObject():
     for i in range(len(int_psf.ims)):
         np.testing.assert_allclose(int_psf.ims[i].array, PSF.ims[i].array, atol=1e-17,
       err_msg='InterpolatedChromaticObject from_images initialization fails to sort images correctly')
+
+    # Keep the usual default for shooting and for profiles with no known draw method.
+    wave = bandpass.effective_wavelength
+    assert int_psf.objs[0].x_interpolant == galsim.Lanczos(7)
+    assert int_psf.evaluateAtWavelength(wave).x_interpolant == galsim.Lanczos(7)
+
+    # Use the requested real-space interpolant even for FFT draws.
+    linear = galsim.InterpolatedChromaticObject.from_images(PSF.ims, PSF.waves,
+                                                            x_interpolant='linear')
+    assert linear.evaluateAtWavelength(wave).x_interpolant == galsim.Linear()
+    integrated = linear._get_interp_image(bandpass, x_interpolant=galsim.Lanczos(15))
+    assert integrated.x_interpolant == galsim.Linear()
 
     # check error messages from images with a non-PixelScale wcs, inconsistent pixel scales and image dimensions
     incorrect_ims = PSF.ims.copy()

@@ -1309,6 +1309,7 @@ class InterpolatedChromaticObject(ChromaticObject):
         self.waves = np.sort(np.array(waves))
         self.oversample = oversample_fac
         self.use_exact_sed = use_exact_sed
+        self._x_interpolant = None
 
         self.separable = original.separable
         self.interpolated = True
@@ -1391,6 +1392,7 @@ class InterpolatedChromaticObject(ChromaticObject):
         avg_image /= n_img
         avg_img = Image(avg_image, scale=pix_scale)
         obj.deinterpolated = InterpolatedImage(avg_img, _force_stepk = mean_stepk, _force_maxk= mean_maxk,  **kwargs)
+        obj._x_interpolant = utilities.convert_interpolant(kwargs.get('x_interpolant'))
         stepk[:] = obj.deinterpolated._stepk
         maxk[:] = obj.deinterpolated._maxk
         
@@ -1465,13 +1467,14 @@ class InterpolatedChromaticObject(ChromaticObject):
         return (self is other or
                 (isinstance(other, InterpolatedChromaticObject) and
                  self.deinterpolated == other.deinterpolated and
+                 self._x_interpolant == other._x_interpolant and
                  np.array_equal(self.waves, other.waves) and
                  self.oversample == other.oversample and
                  self.use_exact_sed == other.use_exact_sed))
 
     def __hash__(self):
         return hash(("galsim.InterpolatedChromaticObject", self.deinterpolated, tuple(self.waves),
-                     self.oversample, self.use_exact_sed))
+                     self.oversample, self.use_exact_sed, self._x_interpolant))
 
     def __repr__(self):
         s = 'galsim.InterpolatedChromaticObject(%r,%r'%(self.deinterpolated, self.waves)
@@ -1537,8 +1540,7 @@ class InterpolatedChromaticObject(ChromaticObject):
             the monochromatic object at the given wavelength, as a `GSObject`.
         """
         im, stepk, maxk = self._imageAtWavelength(wave)
-        # Use a higher-order kernel to preserve Fourier amplitudes on the stored grid.
-        return InterpolatedImage(im, x_interpolant=Lanczos(15), gsparams=self.gsparams,
+        return InterpolatedImage(im, x_interpolant=self._x_interpolant, gsparams=self.gsparams,
                                  _force_stepk=stepk, _force_maxk=maxk)
 
     def _shoot(self, photons, rng):
@@ -1586,10 +1588,11 @@ class InterpolatedChromaticObject(ChromaticObject):
     def _get_effective_prof(self, bandpass, iimult, integrator, gsparams, flux_ratio=None,
                             *, x_interpolant=None):
         # Integrate on the stored grid without resampling it.
-        return self._get_interp_image(bandpass, integrator=integrator, _flux_ratio=flux_ratio)
+        return self._get_interp_image(bandpass, integrator=integrator, _flux_ratio=flux_ratio,
+                                      x_interpolant=x_interpolant)
 
     def _get_interp_image(self, bandpass, image=None, integrator='quadratic',
-                          _flux_ratio=None, **kwargs):
+                          _flux_ratio=None, x_interpolant=None, **kwargs):
         if _flux_ratio is None:
             _flux_ratio = lambda w: np.ones_like(w)
         # _flux_ratio might be a constant float.  For simplicity below, turn it into a function.
@@ -1649,7 +1652,9 @@ class InterpolatedChromaticObject(ChromaticObject):
         maxk = np.average(self.maxk_vals, weights=im_weights)
 
         # Instantiate the InterpolatedImage, using these stepk and maxk choices.
-        return InterpolatedImage(integral, x_interpolant=Lanczos(15), gsparams=self.gsparams,
+        if self._x_interpolant is not None:
+            x_interpolant = self._x_interpolant
+        return InterpolatedImage(integral, x_interpolant=x_interpolant, gsparams=self.gsparams,
                                  _force_stepk=stepk, _force_maxk=maxk)
 
     def drawImage(self, bandpass, image=None, integrator='quadratic', **kwargs):
@@ -1676,7 +1681,9 @@ class InterpolatedChromaticObject(ChromaticObject):
         if self.sed.dimensionless:
             raise GalSimSEDError("Can only draw ChromaticObjects with spectral SEDs.", self.sed)
 
-        int_im = self._get_interp_image(bandpass, image=image, integrator=integrator, **kwargs)
+        kernel = Lanczos(15) if kwargs.get('method', 'auto') in ('auto', 'fft') else None
+        int_im = self._get_interp_image(bandpass, image=image, integrator=integrator,
+                                        x_interpolant=kernel, **kwargs)
         image = int_im.drawImage(image=image, **kwargs)
         self._last_wcs = image.wcs
         return image
@@ -2251,7 +2258,9 @@ class ChromaticTransformation(ChromaticObject):
             # Use the wavelengths at which we interpolated the profile rather than draw this at
             # new wavelengths. The implementation below would be both inefficient and inaccurate
             # compared to using the interpolation wavelengths.
-            prof = self._get_effective_prof(bandpass, None, integrator, self.gsparams)
+            fft = kwargs.get('method', 'auto') in ('auto', 'fft')
+            prof = self._get_effective_prof(bandpass, None, integrator, self.gsparams,
+                                            x_interpolant=Lanczos(15) if fft else None)
             image = prof.drawImage(image=image, **kwargs)
         elif kwargs.get('method',None) == 'phot':
             # Need to calculate n_photons now using the fiducial profile, not self.original,
