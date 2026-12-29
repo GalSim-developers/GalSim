@@ -1498,6 +1498,19 @@ def test_low_mem():
         assert '_sbp' not in component.__dict__
     assert '_sbii' not in obj.__dict__
 
+    # Drawing the sum directly releases its C++ wrapper from a previous convolution.
+    conv.xValue(0., 0.)
+    assert '_sbp' in summed.__dict__
+    summed.drawImage(image=expected.copy(), method='no_pixel', low_mem=True)
+    assert '_sbp' not in summed.__dict__
+
+    # Shooting the convolution also releases its wrapper and the component caches.
+    assert '_sbp' in conv.__dict__
+    conv.drawImage(image=expected.copy(), method='phot', n_photons=100,
+                   rng=galsim.BaseDeviate(1234), low_mem=True)
+    assert '_sbp' not in conv.__dict__
+    assert '_sbii' not in obj.__dict__
+
     # Cover the trivial case of Real-space convolution of a single object.
     obj4 = galsim.Convolve(obj, real_space=True)
     expected = obj4.drawImage(nx=32, ny=32, scale=0.2, method='no_pixel')
