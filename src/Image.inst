@@ -23,7 +23,7 @@ template class ImageAlloc<T>;
 template class ImageView<T>;
 template class ConstImageView<T>;
 
-template std::shared_ptr<T> allocateAlignedMemory<T>(int n);
+template std::shared_ptr<T> allocateAlignedMemory<T>(ptrdiff_t n);
 
 template void rfft(const BaseImage<T>& in, ImageView<std::complex<double> > out,
         bool shift_in, bool shift_out);

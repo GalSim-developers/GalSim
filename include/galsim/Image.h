@@ -57,7 +57,7 @@ struct Traits<std::complex<T> >
 namespace galsim {
 
     template <typename T>
-    std::shared_ptr<T> allocateAlignedMemory(int n);
+    std::shared_ptr<T> allocateAlignedMemory(ptrdiff_t n);
 
     /**
      *  @brief Exception class usually thrown by images.

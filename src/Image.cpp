@@ -22,6 +22,7 @@
 #include <sstream>
 #include <numeric>
 #include <cstring>
+#include <new>
 
 #include "fftw3.h"
 #include "fmath/fmath.hpp"  // Use their compiler checks for the right SSE to include.
@@ -124,15 +125,17 @@ struct AlignedDeleter {
 };
 
 template <typename T>
-std::shared_ptr<T> allocateAlignedMemory(int n)
+std::shared_ptr<T> allocateAlignedMemory(ptrdiff_t n)
 {
     // This bit is based on the answers here:
     // http://stackoverflow.com/questions/227897/how-to-allocate-aligned-memory-only-using-the-standard-library/227900
     // The point of this is to get the _data pointer aligned to a 16 byte (128 bit) boundary.
     // Arrays that are so aligned can use SSE operations and so can be much faster than
     // non-aligned memroy.  FFTW in particular is faster if it gets aligned data.
-    char* mem = new char[n * sizeof(T) + sizeof(char*) + 15];
-    T* data = reinterpret_cast<T*>( (uintptr_t)(mem + sizeof(char*) + 15) & ~(size_t) 0x0F );
+    const size_t overhead = sizeof(char*) + 15;
+    if (size_t(n) > (SIZE_MAX - overhead) / sizeof(T)) throw std::bad_array_new_length();
+    char* mem = new char[n * sizeof(T) + overhead];
+    T* data = reinterpret_cast<T*>( (uintptr_t)(mem + overhead) & ~(size_t) 0x0F );
     ((char**)data)[-1] = mem;
     std::shared_ptr<T> owner(data, AlignedDeleter<T>());
     return owner;
@@ -1106,12 +1109,12 @@ void ClearDepixelizeCache()
 
 // Helper function to set data to all zeros.  (memset doesn't like being called on complex<T>)
 template <typename T>
-void ZeroData(T* data, int n)
+void ZeroData(T* data, ptrdiff_t n)
 { memset(data, 0, n * sizeof(T)); }
 
 template <typename T>
-void ZeroData(std::complex<T>* data, int n)
-{ memset(reinterpret_cast<T*>(data), 0, 2 * n * sizeof(T)); }
+void ZeroData(std::complex<T>* data, ptrdiff_t n)
+{ memset(reinterpret_cast<T*>(data), 0, n * sizeof(std::complex<T>)); }
 
 template <typename T>
 void ImageView<T>::fill(T x)
