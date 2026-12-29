@@ -670,6 +670,7 @@ namespace galsim {
                   double snsq = sn*sn;
                   double s = sn*(7.-snsq*(56.-snsq*(112.-64.*snsq)));
                   res = (7./(M_PI*M_PI)) * s*sn/(x*x);
+                  break;
               }
               default : {
                   // Above n=7, there isn't much advantage anymore to specialization.
