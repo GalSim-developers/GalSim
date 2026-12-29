@@ -2292,6 +2292,14 @@ def test_ChromaticOpticalPSF(run_slow):
                                       pupil_plane_im=pupil_plane_im)
     check_pickle(psf2)
 
+    # Each wavelength should use the requested aperture sampling and FFT sign.
+    psf3 = galsim.ChromaticOpticalPSF(lam=lam, diam=diam, oversampling=3, pad_factor=2, fft_sign='-')
+    for wave in [lam, 1.1 * lam]:
+        aper = galsim.Aperture(diam=diam, lam=wave, oversampling=3, pad_factor=2)
+        mono = psf3.evaluateAtWavelength(wave)
+        assert mono._aper == aper
+        assert mono.fft_sign == '-'
+
     # And some invalid options.
     with assert_raises(galsim.GalSimIncompatibleValuesError):
         galsim.ChromaticOpticalPSF(lam=lam, diam=diam, aberrations=aberrations, lam_over_diam=0.02)
