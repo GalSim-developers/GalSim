@@ -92,10 +92,21 @@ class InterpolatedImage(GSObject):
     (e.g., shearing, resampling).  If none is specified, then by default, a `Lanczos`
     interpolant is used, which is appropriate for images drawn as samples of an underlying
     true profile (e.g. the kinds of images drawn by GalSim or observed by telescopes).
-    The mathematically ferfect interpolant would be `SincInterpolant`, but its kernel extends
+    The mathematically perfect interpolant would be `SincInterpolant`, but its kernel extends
     infinitely far in every direction, so `Lanczos` is an approximation.
     The default uses order=7, which is reasonably efficient. You can specify a higher order
     using the string shorthand. E.g. ``x_interpolant='lanczos15'``.
+
+    If you plan to draw this profile with photon shooting, then different considerations are
+    relevant for the optimal choice of interpolant. `SincInterpolant` isn't even possible
+    because of its extreme size and oscillatory behavior. The oscillations in the `Lanczos` and
+    `Quintic` interpolants mean that they need both positive and negative photons, which requires
+    either many more photons to be shot to get the right noise properties or a noisier image
+    for a fixed photon count. Simpler interpolants such as `Linear` and `Nearest` are uniformly
+    positive, so they don't need extra photons. If their interpolation properties are acceptable,
+    these will be much more efficient than the oscillatory kernels. To quantify this, for a
+    nonnegative image with a realized flux of 1000, GalSim shoots 1000 photons with `Linear`,
+    2500 with `Quintic`, 8300 with `Lanczos` order 7, and 16000 with `Lanczos` order 15.
 
     The user may also choose to specify two quantities that can affect the Fourier space
     convolution: the k-space interpolant (``k_interpolant``) and the amount of padding to include

@@ -18,6 +18,9 @@ API Changes
 - Changed the default x_interpolant for `InterpolatedImage` from 'quintic' to 'lanczos7'. This
   is mostly a performance improvement for most use cases (see below), but if you were relying on
   that for some purpose, you would now need to specify ``x_interpolant='quintic'`` explicitly.
+  For photon shooting, Lanczos(7) typically requires about 3.3 times as many photons as
+  Quintic, or gives higher noise at fixed ``n_photons``. So for photon shooting, you may want
+  to select a different, less oscillatory interpolant.
 
 
 Config Updates
