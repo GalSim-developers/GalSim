@@ -179,6 +179,29 @@ def ProcessExtraOutputsForImage(config, logger=None):
             builder.processImage(index, obj_nums, field, config, logger)
 
 
+def _GetExtraOutputFilename(field, config, default_dir=None):
+    """Get the file name to use for an extra output item.
+
+    Parameters:
+        field:          The configuration field for the extra output item.
+        config:         The configuration dict.
+        default_dir:    The directory to use if the field does not specify one. [default: None]
+
+    Returns:
+        the file name, or None if this item is not written to its own file.
+    """
+    if 'file_name' not in field:
+        return None
+    SetDefaultExt(field, '.fits')
+    file_name = ParseValue(field,'file_name',config,str)[0]
+    if 'dir' in field:
+        dir = ParseValue(field,'dir',config,str)[0]
+    else:
+        dir = default_dir
+    if dir is not None:
+        file_name = os.path.join(dir,file_name)
+    return file_name
+
 def WriteExtraOutputs(config, main_data, logger=None):
     """Write the extra output objects to files.
 
@@ -213,19 +236,10 @@ def WriteExtraOutputs(config, main_data, logger=None):
 
     for key, builder in config['extra_builder'].items():
         field = output[key]
-        if 'file_name' in field:
-            SetDefaultExt(field, '.fits')
-            file_name = ParseValue(field,'file_name',config,str)[0]
-        else:  # pragma: no cover  This is covered, but codecov thinks it isn't.
+        file_name = _GetExtraOutputFilename(field, config, default_dir)
+        if file_name is None:  # pragma: no cover  This is covered, but codecov thinks it isn't.
             # If no file_name, then probably writing to hdu
             continue
-        if 'dir' in field:
-            dir = ParseValue(field,'dir',config,str)[0]
-        else:
-            dir = default_dir
-
-        if dir is not None:
-            file_name = os.path.join(dir,file_name)
 
         ensure_dir(file_name)
 

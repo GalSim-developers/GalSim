@@ -105,6 +105,8 @@ Other Helper Functions
 
 .. autofunction:: galsim.utilities.ensure_dir
 
+.. autofunction:: galsim.utilities.check_writable_dir
+
 
 GalSim-specific Helper Functions
 --------------------------------

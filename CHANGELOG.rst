@@ -20,6 +20,8 @@ API Changes
 Config Updates
 --------------
 
+- Added a check before building any files that the output directories (including those for the
+  extra output files) are writable, so a permission problem is reported right away. (#1353)
 
 
 New Features

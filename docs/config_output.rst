@@ -44,7 +44,7 @@ All output types use the following attributes to specify the location and number
 of output files, or aspects of how to build and write the output files.
 
 * ``file_name`` = *str_value* (default = '\<config file root name\>.fits')  You would typically want to specify this explicitly, but if you do not, then if the configuration file is called my_test.yaml, the output file would be my_test.fits.
-* ``dir`` = *str_value* (default = '.')  In which directory should the output file be put.
+* ``dir`` = *str_value* (default = '.')  In which directory should the output file be put.  The directory will be created if necessary, and GalSim checks that it is writable before starting to build any files.
 * ``nfiles`` = *int_value* (default = 1)  How many files to build. Note: if ``nfiles`` > 1, then ``file_name`` and/or ``dir`` should not be a simple string. Rather it should be some generated string that provides a different save location for each file. See the section below on setting *str_value*.
 * ``nproc`` = *int_value*  (default = 1)  Specify the number of processors to use when building files. If nproc <= 0, then this means to try to automatically figure out the number of cpus and use that. If you are doing many files, it is often more efficient to split up the processes at this level rather than when drawing the postage stamps (which is what ``image.nproc`` means).
 * ``timeout`` = *float_value*  (default = 3600)  Specify the number of seconds to allow for each job when multiprocessing before the multiprocessing queue times out.  The default is generally appropriate to prevent jobs from hanging forever from some kind of multiprocessing snafu, but if your jobs are expected to take more than an hour per output file, you might need to increase this.

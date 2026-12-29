@@ -21,6 +21,7 @@
 
 import os
 import functools
+import tempfile
 import weakref
 
 from .errors import GalSimError, GalSimValueError
@@ -167,6 +168,25 @@ def ensure_dir(target):
         raise OSError("tried to make directory '%s' "
                       "but a non-directory file of that "
                       "name already exists" % dir)
+
+def check_writable_dir(target):
+    """
+    Check that new files can be created in the directory for the target location.
+
+    This actually creates (and immediately removes) a temporary file, rather than using
+    ``os.access``, since the latter is not always accurate, e.g. on network file systems.
+
+    Parameter:
+        target:     The file name for which to check that the directory is writable.
+    """
+    dir = os.path.dirname(target) or os.curdir
+    try:
+        with tempfile.TemporaryFile(dir=dir):
+            pass
+    except OSError as err:
+        # Using the same errno means this has the same type as err. (e.g. PermissionError)
+        raise OSError(err.errno, "Unable to write files in directory '%s': %s"%(
+                      dir, err.strerror)) from err
 
 
 class LRU_Cache:

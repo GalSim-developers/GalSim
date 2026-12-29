@@ -466,6 +466,76 @@ def test_skip():
 
 
 @timer
+def test_unwritable_dir():
+    """Test that an unwritable output directory is reported before building anything (#1353)
+    """
+    ro_dir = 'output_unwritable'
+    config = {
+        'gal' : { 'type' : 'Gaussian', 'sigma' : 1.5, 'flux' : 100 },
+        'output' : {
+            'nfiles' : 3,
+            'dir' : ro_dir,
+            'file_name' : "$'test_ro_%d.fits'%file_num",
+        },
+    }
+    if os.path.isdir(ro_dir):
+        os.chmod(ro_dir, 0o755)
+        shutil.rmtree(ro_dir)
+
+    # The files can be written normally at first.
+    # Leave out the last one to test the noclobber option below.
+    galsim.config.Process(galsim.config.CopyConfig(config), new_params={'output.nfiles': 2})
+    file_names = [ os.path.join(ro_dir, 'test_ro_%d.fits'%k) for k in range(3) ]
+    assert [ os.path.isfile(f) for f in file_names ] == [True, True, False]
+
+    def check_error(**new_params):
+        # Check that we get an error naming the directory without starting to build any files.
+        with CaptureLog() as cl:
+            with assert_raises(OSError) as cm:
+                galsim.config.Process(galsim.config.CopyConfig(config), logger=cl.logger,
+                                      new_params=new_params)
+        assert "Unable to write files in directory" in str(cm.exception)
+        assert ro_dir in str(cm.exception)
+        assert "Start file" not in cl.output
+
+    def check_ok(**new_params):
+        with CaptureLog() as cl:
+            galsim.config.Process(galsim.config.CopyConfig(config), logger=cl.logger,
+                                  new_params=new_params)
+        return cl.output
+
+    os.chmod(ro_dir, 0o555)
+    try:
+        if os.access(ro_dir, os.W_OK):  # pragma: no cover
+            print('Skipping test_unwritable_dir, since permissions are not enforced (e.g. root)')
+            return
+
+        check_error()
+        check_error(**{'output.nproc' : 2})
+
+        # Extra outputs are also checked, using either their own dir or output.dir.
+        check_error(**{'output.dir' : 'output',
+                       'output.weight' : { 'dir' : ro_dir, 'file_name' : 'test_ro_wt.fits' }})
+        check_error(**{'output.dir' : 'output',
+                       'output.weight' : { 'file_name' : 'test_ro_wt.fits' },
+                       'output.badpix' : { 'file_name' : '%s/bp.fits'%ro_dir, 'dir' : '.' }})
+
+        # It's not an error if nothing needs to be written there.
+        output = check_ok(**{'output.nfiles' : 2, 'output.noclobber' : True})
+        assert output.count("because output.noclobber = True") == 2
+        output = check_ok(**{'output.skip' : True})
+        assert output.count("because output.skip = True") == 3
+        check_error(**{'output.noclobber' : True})  # The third file doesn't exist yet.
+
+        # If something cannot be evaluated before building the file, the error is still raised for
+        # the directory of the main file.
+        check_error(**{'output.weight' : { 'file_name' : '$not_defined_yet' }})
+    finally:
+        os.chmod(ro_dir, 0o755)
+        shutil.rmtree(ro_dir)
+
+
+@timer
 def test_extra_wt():
     """Test the extra weight and badpix fields
     """

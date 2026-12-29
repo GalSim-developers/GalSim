@@ -25,10 +25,10 @@ from .util import RetryIO, SetDefaultExt
 from .value import ParseValue, CheckAllParams
 from .input import ProcessInput
 from .extra import valid_extra_outputs, SetupExtraOutput, WriteExtraOutputs
-from .extra import AddExtraOutputHDUs, CheckNoExtraOutputHDUs
+from .extra import AddExtraOutputHDUs, CheckNoExtraOutputHDUs, _GetExtraOutputFilename
 from .image import BuildImage, GetNObjForImage
 from ..errors import GalSimConfigError, GalSimConfigValueError
-from ..utilities import ensure_dir
+from ..utilities import ensure_dir, check_writable_dir
 from ..fits import writeMulti
 
 # This file handles building the output files according to the specifications in config['output'].
@@ -72,6 +72,7 @@ def BuildFiles(nfiles, config, file_num=0, logger=None, except_abort=False):
 
     jobs = []  # Will be a list of the kwargs to use for each job
     info = []  # Will be a list of (file_num, file_name) correspongind to each jobs.
+    checked_dirs = set()  # The output directories that we have already checked are writable.
 
     # Count from 0 to make sure image_num, etc. get counted right.  We'll start actually
     # building the files at first_file_num.
@@ -125,6 +126,9 @@ def BuildFiles(nfiles, config, file_num=0, logger=None, except_abort=False):
             # safe to do with multiple processes. (At least not without extra code in the
             # getFilename function...)
             file_name = builder.getFilename(output, config, logger)
+            # Also check that we will be able to write there, so the user doesn't only find out
+            # about a permission problem after all the work of building the file is done.
+            _CheckOutputDirs(config, file_name, checked_dirs, logger)
             jobs.append(kwargs)
             info.append( (file_num, file_name) )
 
@@ -184,6 +188,47 @@ def BuildFiles(nfiles, config, file_num=0, logger=None, except_abort=False):
     #Return the config used for the run - this may be useful since one can
     #save information here in e.g. custom output types
     return orig_config
+
+def _CheckOutputDirs(config, file_name, checked_dirs, logger):
+    """Check that the directories for the output file and any extra output files are writable.
+
+    Raises an OSError if not.
+
+    Parameters:
+        config:         A configuration dict, already set up for the current file_num.
+        file_name:      The name of the main output file.
+        checked_dirs:   A set of directories that don't need to be checked again.  Any newly
+                        checked directories are added to this.
+        logger:         A logger object to log progress.
+    """
+    output = config['output']
+    file_names = [file_name]
+    try:
+        # Nothing will be written if this file is going to be skipped.
+        if 'skip' in output and ParseValue(output, 'skip', config, bool)[0]:
+            return
+        noclobber = 'noclobber' in output and ParseValue(output, 'noclobber', config, bool)[0]
+        if noclobber and os.path.isfile(file_name):
+            return
+
+        default_dir = ParseValue(output, 'dir', config, str)[0] if 'dir' in output else None
+        for key in valid_extra_outputs:
+            if key in output:
+                extra_name = _GetExtraOutputFilename(output[key], config, default_dir)
+                if extra_name is not None and not (noclobber and os.path.isfile(extra_name)):
+                    file_names.append(extra_name)
+    except Exception as e:
+        # These may use things that are not available until the file is being built.
+        # In that case, leave any real errors to be reported then.
+        logger.debug('file %d: Not checking all output directories yet: %r',
+                     config['file_num'], e)
+
+    for name in file_names:
+        dir = os.path.dirname(name)
+        if dir not in checked_dirs:
+            ensure_dir(name)
+            check_writable_dir(name)
+            checked_dirs.add(dir)
 
 output_ignore = [ 'nproc', 'timeout', 'skip', 'noclobber', 'retry_io' ]
 
