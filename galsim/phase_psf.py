@@ -1403,16 +1403,15 @@ class PhaseScreenPSF(GSObject):
         gsparams = GSParams.check(gsparams, self.gsparams, **kwargs)
         aper = self.aper.withGSParams(gsparams)
         ret = self.__class__.__new__(self.__class__)
-        ret.__dict__.update(self.__dict__)
+        d = self.__getstate__()
         # Make sure we generate fresh versions of any attrs that depend on gsparams
-        for attr in ['second_kick', '_ii', 'scale']:
-            ret.__dict__.pop(attr, None)
-        ret._gsparams = gsparams
-        ret.aper = aper
+        d.pop('scale', None)
+        d['_gsparams'] = gsparams
+        d['aper'] = aper
         # Make sure we mark that we need to recalculate any previously finalized InterpolatedImage
-        ret._finalized = False
-        ret._screen_list._delayCalculation(ret)
-        ret._img = None
+        d['_finalized'] = False
+        d['_img'] = None
+        ret.__setstate__(d)
         return ret
 
     def __str__(self):
@@ -2016,6 +2015,8 @@ class OpticalPSF(PhaseScreenPSF):
     def __getstate__(self):
         # Rebuild the sampled PSF on demand instead of pickling the full image.
         d = super().__getstate__()
+        # Share the optical screen without scheduling a draw of the original PSF.
+        d['_screen_list'] = PhaseScreenList(self._screen)
         d['_img'] = None
         d['_finalized'] = False
         return d
