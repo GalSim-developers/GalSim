@@ -402,11 +402,11 @@ class Convolution(GSObject):
                 _jac = 0 if jac is None else jac.__array_interface__['data'][0]
                 dx,dy = offset
                 self._sbp.draw(image._image, image.scale, _jac, dx, dy, flux_scaling)
-                if _low_mem.get():
-                    self._free_mem()
             except (AttributeError, RuntimeError):
                 raise GalSimError(
                     "At least one profile in %s does not implement real-space convolution"%self) from None
+            if _low_mem.get():
+                self._free_mem()
         else:
             raise GalSimError("Cannot use real_space convolution for >2 profiles")
 
