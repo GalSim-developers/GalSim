@@ -428,6 +428,22 @@ def test_phase_psf_batch():
 
 
 @timer
+def test_low_mem():
+    """Check shooting data cleanup for a sum of phase screen PSFs.
+    """
+    # Only one PSF shoots the last photon, but both should release their shooting data.
+    screen = galsim.OpticalScreen(diam=1.)
+    psf1 = galsim.PhaseScreenPSF(screen, 500., diam=1., geometric_shooting=False)
+    psf2 = galsim.PhaseScreenPSF(screen, 600., diam=1., geometric_shooting=False)
+    pair = psf1 + psf2
+    pair.drawImage(nx=32, ny=32, scale=0.1, method='phot', n_photons=101, maxN=100,
+                   rng=galsim.BaseDeviate(1234), low_mem=True)
+    for psf in (psf1, psf2):
+        assert '_sbii' not in psf._real_ii.__dict__
+        assert '_sbp' not in psf._real_ii.__dict__
+
+
+@timer
 def test_opt_indiv_aberrations():
     """Test that aberrations specified by name match those specified in `aberrations` list."""
     screen1 = galsim.OpticalScreen(diam=4.0, tip=0.2, tilt=0.3, defocus=0.4, astig1=0.5, astig2=0.6,

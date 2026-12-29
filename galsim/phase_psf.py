@@ -1605,6 +1605,10 @@ class PhaseScreenPSF(GSObject):
     def _drawKImage(self, image, jac=None):
         self._ii._drawKImage(image, jac)
 
+    def _free_mem(self):
+        if '_real_ii' in self.__dict__:
+            self._real_ii._free_mem()
+
     @property
     def img(self):
         from .deprecated import depr
