@@ -1197,6 +1197,10 @@ class ChromaticRealGalaxy(ChromaticSum):
                     SEDs=None, x_interpolant=None, k_interpolant=None, maxk=None, pad_factor=4.,
                     area_norm=1.0, noise_pad_size=0, gsparams=None):
 
+        if pad_factor <= 0.:
+            raise GalSimRangeError("Invalid pad_factor <= 0 in ChromaticRealGalaxy",
+                                   pad_factor, 0.)
+
         if x_interpolant is None:
             x_interpolant = SincInterpolant()
         else:

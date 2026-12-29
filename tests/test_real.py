@@ -569,6 +569,17 @@ def test_crg_roundtrip_larger_target_psf():
             xis=[galsim.UncorrelatedNoise(1e-16)]*2,
             SEDs=[bulge_SED, disk_SED, disk_SED])
 
+    # Reject nonpositive padding before computing the Fourier grid.
+    for pad_factor in (0., -1.):
+        with assert_raises(galsim.GalSimRangeError):
+            galsim.ChromaticRealGalaxy.makeFromImages(
+                images=[f606w_image, f814w_image],
+                bands=[f606w, f814w],
+                PSFs=[f606w_PSF, f814w_PSF],
+                xis=[galsim.UncorrelatedNoise(1e-16)]*2,
+                SEDs=[bulge_SED, disk_SED],
+                pad_factor=pad_factor)
+
 
 @timer
 def test_ne(run_slow):
