@@ -24,7 +24,7 @@ import cmath
 import copy
 
 from . import _galsim
-from .gsobject import GSObject
+from .gsobject import GSObject, _low_mem
 from .gsparams import GSParams
 from .utilities import lazy_property, WeakMethod
 from .position import PositionD, _PositionD, parse_pos_args
@@ -574,8 +574,8 @@ class Transformation(GSObject):
         fwdT_kpos = _PositionD(*self._fwdT(kpos.x, kpos.y))
         return self._original._kValue(fwdT_kpos) * self._kfactor(kpos.x, kpos.y)
 
-    def _drawReal(self, image, jac=None, offset=(0.,0.), flux_scaling=1., low_mem=False):
-        if low_mem:
+    def _drawReal(self, image, jac=None, offset=(0.,0.), flux_scaling=1.):
+        if _low_mem.get():
             super()._free_mem()
         dx, dy = offset
         if self._has_offset:
@@ -588,7 +588,7 @@ class Transformation(GSObject):
             dy += y1
         flux_scaling *= self._flux_scaling
         jac = self._jac if jac is None else jac if self._jac is None else jac.dot(self._jac)
-        self._original._drawReal(image, jac, (dx, dy), flux_scaling, low_mem=low_mem)
+        self._original._drawReal(image, jac, (dx, dy), flux_scaling)
 
     def _shoot(self, photons, rng):
         self._original._shoot(photons, rng)
@@ -597,11 +597,11 @@ class Transformation(GSObject):
         photons.y += self._dy
         photons.scaleFlux(self._flux_scaling)
 
-    def _drawKImage(self, image, jac=None, low_mem=False):
-        if low_mem:
+    def _drawKImage(self, image, jac=None):
+        if _low_mem.get():
             super()._free_mem()
         jac1 = self._jac if jac is None else jac if self._jac is None else jac.dot(self._jac)
-        self._original._drawKImage(image, jac1, low_mem=low_mem)
+        self._original._drawKImage(image, jac1)
 
         if self._has_offset:
             _jac = 0 if jac is None else jac.__array_interface__['data'][0]

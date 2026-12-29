@@ -21,6 +21,8 @@ __all__ = [ 'GSObject' ]
 import numpy as np
 import math
 import copy
+from contextlib import contextmanager
+from contextvars import ContextVar
 
 from . import _galsim
 from .gsparams import GSParams
@@ -37,6 +39,20 @@ from .random import BaseDeviate
 from .sensor import Sensor
 from .random import PoissonDeviate
 from .wcs import BaseWCS, PixelScale
+
+
+# This bit lets us run the back end drawing routines in a context where _low_mem is
+# set to True or False based on the parameter provided by the user (default False).
+# This can be used downstream to potentially release memory after it is no longer needed.
+_low_mem = ContextVar('low_mem', default=False)
+
+@contextmanager
+def _drawing_context(low_mem):
+    token = _low_mem.set(low_mem)
+    try:
+        yield
+    finally:
+        _low_mem.reset(token)
 
 
 class GSObject:
@@ -1886,7 +1902,8 @@ class GSObject:
             raise GalSimValueError("drawReal requires an image with a PixelScale wcs", image)
 
         if image.dtype in (np.float64, np.float32) and not add_to_image and image.iscontiguous:
-            self._drawReal(image, low_mem=low_mem)
+            with _drawing_context(low_mem):
+                self._drawReal(image)
             return image.array.sum(dtype=float)
         else:
             # Need a temporary
@@ -1894,14 +1911,15 @@ class GSObject:
                 im1 = ImageD(bounds=image.bounds, scale=image.scale)
             else:
                 im1 = ImageF(bounds=image.bounds, scale=image.scale)
-            self._drawReal(im1, low_mem=low_mem)
+            with _drawing_context(low_mem):
+                self._drawReal(im1)
             if add_to_image:
                 image += im1
             else:
                 image._copyFrom(im1)
             return im1.array.sum(dtype=float)
 
-    def _drawReal(self, image, jac=None, offset=(0.,0.), flux_scaling=1., low_mem=False):
+    def _drawReal(self, image, jac=None, offset=(0.,0.), flux_scaling=1.):
         """A version of `drawReal` without the sanity checks or some options.
 
         This is nearly equivalent to the regular ``drawReal(image, add_to_image=False)``, but
@@ -2058,7 +2076,8 @@ class GSObject:
             raise GalSimValueError("drawPhot requires an image with a PixelScale wcs", image)
 
         kimage, wrap_size = self.drawFFT_makeKImage(image)
-        self._drawKImage(kimage, low_mem=low_mem)
+        with _drawing_context(low_mem):
+            self._drawKImage(kimage)
         return self.drawFFT_finish(image, kimage, wrap_size, add_to_image)
 
     @staticmethod
@@ -2612,14 +2631,16 @@ class GSObject:
             return image
 
         if not add_to_image and image.iscontiguous:
-            self._drawKImage(image, low_mem=low_mem)
+            with _drawing_context(low_mem):
+                self._drawKImage(image)
         else:
             im2 = Image(bounds=image.bounds, dtype=image.dtype, scale=image.scale)
-            self._drawKImage(im2, low_mem=low_mem)
+            with _drawing_context(low_mem):
+                self._drawKImage(im2)
             image += im2
         return image
 
-    def _drawKImage(self, image, jac=None, low_mem=False):  # pragma: no cover  (all our classes override this)
+    def _drawKImage(self, image, jac=None):  # pragma: no cover  (all our classes override this)
         """A version of `drawKImage` without the sanity checks or some options.
 
         Equivalent to ``drawKImage(image, add_to_image=False, recenter=False, add_to_image=False)``,
@@ -2632,7 +2653,6 @@ class GSObject:
 
         Parameters:
             image:      The `Image` onto which to draw the k-space image. [required]
-            low_mem:    Release intermediate Fourier data after use. [default: False]
         """
         raise NotImplementedError("%s does not implement drawKImage"%self.__class__.__name__)
 

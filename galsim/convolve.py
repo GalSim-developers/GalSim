@@ -24,7 +24,7 @@ import copy
 
 from . import _galsim
 from .gsparams import GSParams
-from .gsobject import GSObject
+from .gsobject import GSObject, _low_mem
 from .utilities import lazy_property
 from .errors import GalSimError, galsim_warn
 from . import chromatic as chrom
@@ -392,17 +392,17 @@ class Convolution(GSObject):
         kv_list = [obj.kValue(pos) for obj in self.obj_list]
         return np.prod(kv_list)
 
-    def _drawReal(self, image, jac=None, offset=(0.,0.), flux_scaling=1., low_mem=False):
+    def _drawReal(self, image, jac=None, offset=(0.,0.), flux_scaling=1.):
         if len(self.obj_list) == 1:
-            if low_mem:
+            if _low_mem.get():
                 super()._free_mem()
-            self.obj_list[0]._drawReal(image, jac, offset, flux_scaling, low_mem=low_mem)
+            self.obj_list[0]._drawReal(image, jac, offset, flux_scaling)
         elif len(self.obj_list) == 2:
             try:
                 _jac = 0 if jac is None else jac.__array_interface__['data'][0]
                 dx,dy = offset
                 self._sbp.draw(image._image, image.scale, _jac, dx, dy, flux_scaling)
-                if low_mem:
+                if _low_mem.get():
                     self._free_mem()
             except (AttributeError, RuntimeError):
                 raise GalSimError(
@@ -421,14 +421,14 @@ class Convolution(GSObject):
             obj._shoot(p1, rng)
             photons.convolve(p1, rng)
 
-    def _drawKImage(self, image, jac=None, low_mem=False):
-        if low_mem:
+    def _drawKImage(self, image, jac=None):
+        if _low_mem.get():
             super()._free_mem()
-        self.obj_list[0]._drawKImage(image, jac, low_mem=low_mem)
+        self.obj_list[0]._drawKImage(image, jac)
         if len(self.obj_list) > 1:
             im1 = image.copy()
             for obj in self.obj_list[1:]:
-                obj._drawKImage(im1, jac, low_mem=low_mem)
+                obj._drawKImage(im1, jac)
                 image *= im1
 
     def _free_mem(self):
@@ -610,8 +610,8 @@ class Deconvolution(GSObject):
         else:
             return 1./kval
 
-    def _drawKImage(self, image, jac=None, low_mem=False):
-        self.orig_obj._drawKImage(image, jac, low_mem=low_mem)
+    def _drawKImage(self, image, jac=None):
+        self.orig_obj._drawKImage(image, jac)
         do_inverse = np.abs(image.array) > self._min_acc_kvalue
         image.array[do_inverse] = 1./image.array[do_inverse]
         image.array[~do_inverse] = self._inv_min_acc_kvalue

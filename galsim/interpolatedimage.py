@@ -23,7 +23,7 @@ import numpy as np
 import math
 import copy
 
-from .gsobject import GSObject
+from .gsobject import GSObject, _low_mem
 from .gsparams import GSParams
 from .image import Image
 from .bounds import _BoundsI
@@ -735,17 +735,17 @@ class InterpolatedImage(GSObject):
         with convert_cpp_errors():
             self._sbp.shoot(photons._pa, rng._rng)
 
-    def _drawReal(self, image, jac=None, offset=(0.,0.), flux_scaling=1., low_mem=False):
+    def _drawReal(self, image, jac=None, offset=(0.,0.), flux_scaling=1.):
         dx,dy = offset
         _jac = 0 if jac is None else jac.__array_interface__['data'][0]
         self._sbp.draw(image._image, image.scale, _jac, dx, dy, flux_scaling)
-        if low_mem:
+        if _low_mem.get():
             self._free_mem()
 
-    def _drawKImage(self, image, jac=None, low_mem=False):
+    def _drawKImage(self, image, jac=None):
         _jac = 0 if jac is None else jac.__array_interface__['data'][0]
         self._sbp.drawK(image._image, image.scale, _jac)
-        if low_mem:
+        if _low_mem.get():
             self._free_mem()
 
 
@@ -1098,7 +1098,7 @@ class InterpolatedKImage(GSObject):
     def _kValue(self, kpos):
         return self._sbp.kValue(kpos._p)
 
-    def _drawKImage(self, image, jac=None, low_mem=False):
+    def _drawKImage(self, image, jac=None):
         _jac = 0 if jac is None else jac.__array_interface__['data'][0]
         self._sbp.drawK(image._image, image.scale, _jac)
 

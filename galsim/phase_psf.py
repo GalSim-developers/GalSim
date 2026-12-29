@@ -25,7 +25,7 @@ import copy
 
 from . import fits
 from . import fft
-from .gsobject import GSObject
+from .gsobject import GSObject, _low_mem
 from .gsparams import GSParams
 from .angle import radians, degrees, arcsec, Angle, AngleUnit
 from .image import Image, _Image
@@ -1568,8 +1568,8 @@ class PhaseScreenPSF(GSObject):
         self._prepareDraw()
         return self._ii._kValue(kpos)
 
-    def _drawReal(self, image, jac=None, offset=(0.,0.), flux_scaling=1., low_mem=False):
-        self._ii._drawReal(image, jac, offset, flux_scaling, low_mem=low_mem)
+    def _drawReal(self, image, jac=None, offset=(0.,0.), flux_scaling=1.):
+        self._ii._drawReal(image, jac, offset, flux_scaling)
 
     def _shoot(self, photons, rng):
         if not self._geometric_shooting:
@@ -1602,8 +1602,8 @@ class PhaseScreenPSF(GSObject):
             self.second_kick._shoot(p2, rng)
             photons.convolve(p2, rng)
 
-    def _drawKImage(self, image, jac=None, low_mem=False):
-        self._ii._drawKImage(image, jac, low_mem=low_mem)
+    def _drawKImage(self, image, jac=None):
+        self._ii._drawKImage(image, jac)
 
     @property
     def img(self):
@@ -2074,17 +2074,17 @@ class OpticalPSF(GSObject):
     def _kValue(self, kpos):
         return self._psf._kValue(kpos)
 
-    def _drawReal(self, image, jac=None, offset=(0.,0.), flux_scaling=1., low_mem=False):
-        self._psf._drawReal(image, jac, offset, flux_scaling, low_mem=low_mem)
-        if low_mem:
+    def _drawReal(self, image, jac=None, offset=(0.,0.), flux_scaling=1.):
+        self._psf._drawReal(image, jac, offset, flux_scaling)
+        if _low_mem.get():
             self._free_mem()
 
     def _shoot(self, photons, rng):
         self._psf._shoot(photons, rng)
 
-    def _drawKImage(self, image, jac=None, low_mem=False):
-        self._psf._drawKImage(image, jac, low_mem=low_mem)
-        if low_mem:
+    def _drawKImage(self, image, jac=None):
+        self._psf._drawKImage(image, jac)
+        if _low_mem.get():
             self._free_mem()
 
     def _free_mem(self):

@@ -22,7 +22,7 @@ import numpy as np
 import copy
 
 from .gsparams import GSParams
-from .gsobject import GSObject
+from .gsobject import GSObject, _low_mem
 from .utilities import lazy_property
 from . import _galsim
 from .photon_array import PhotonArray
@@ -301,14 +301,14 @@ class Sum(GSObject):
         kv_list = [obj.kValue(pos) for obj in self.obj_list]
         return np.sum(kv_list)
 
-    def _drawReal(self, image, jac=None, offset=(0.,0.), flux_scaling=1., low_mem=False):
-        if low_mem:
+    def _drawReal(self, image, jac=None, offset=(0.,0.), flux_scaling=1.):
+        if _low_mem.get():
             super()._free_mem()
-        self.obj_list[0]._drawReal(image, jac, offset, flux_scaling, low_mem=low_mem)
+        self.obj_list[0]._drawReal(image, jac, offset, flux_scaling)
         if len(self.obj_list) > 1:
             im1 = image.copy()
             for obj in self.obj_list[1:]:
-                obj._drawReal(im1, jac, offset, flux_scaling, low_mem=low_mem)
+                obj._drawReal(im1, jac, offset, flux_scaling)
                 image += im1
 
     def _shoot(self, photons, rng):
@@ -347,14 +347,14 @@ class Sum(GSObject):
             temp.flux = np.copysign(fluxPerPhoton, temp.flux)
             photons._copyFrom(temp, use, slice(None))
 
-    def _drawKImage(self, image, jac=None, low_mem=False):
-        if low_mem:
+    def _drawKImage(self, image, jac=None):
+        if _low_mem.get():
             super()._free_mem()
-        self.obj_list[0]._drawKImage(image, jac, low_mem=low_mem)
+        self.obj_list[0]._drawKImage(image, jac)
         if len(self.obj_list) > 1:
             im1 = image.copy()
             for obj in self.obj_list[1:]:
-                obj._drawKImage(im1, jac, low_mem=low_mem)
+                obj._drawKImage(im1, jac)
                 image += im1
 
     def _free_mem(self):

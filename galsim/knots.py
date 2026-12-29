@@ -22,7 +22,7 @@ import numpy as np
 
 from . import _galsim
 from .gsparams import GSParams
-from .gsobject import GSObject
+from .gsobject import GSObject, _low_mem
 from .position import PositionD
 from .utilities import lazy_property, doc_inherit
 from .errors import GalSimRangeError, GalSimValueError, GalSimIncompatibleValuesError
@@ -282,10 +282,10 @@ class RandomKnots(GSObject):
     def _shoot(self, photons, rng):
         self._sbp.shoot(photons._pa, rng._rng)
 
-    def _drawKImage(self, image, jac=None, low_mem=False):
+    def _drawKImage(self, image, jac=None):
         _jac = 0 if jac is None else jac.__array_interface__['data'][0]
         self._sbp.drawK(image._image, image.scale, _jac)
-        if low_mem:
+        if _low_mem.get():
             self._free_mem()
 
     def _free_mem(self):
