@@ -1662,7 +1662,9 @@ class GSObject:
                             [default: False]
             low_mem:        Potentially reduce memory by releasing intermediate data created for
                             drawing after it has been used. Subsequent draws may need to
-                            recalculate these data. [default: False]
+                            recalculate these data. Not recommended for composite profiles that
+                            include the same object multiple times, since the data may be released
+                            before it has a chance to be reused. [default: False]
 
         Returns:
             the drawn `Image`.
@@ -2568,7 +2570,9 @@ class GSObject:
                             [default: False]
             low_mem:        Potentially reduce memory by releasing intermediate data created for
                             drawing after it has been used. Subsequent draws may need to
-                            recalculate these data. [default: False]
+                            recalculate these data. Not recommended for composite profiles that
+                            include the same object multiple times, since the data may be released
+                            before it has a chance to be reused. [default: False]
 
         Returns:
             an `Image` instance (created if necessary)
