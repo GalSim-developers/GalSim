@@ -1056,6 +1056,18 @@ def test_circular_psf():
         np.testing.assert_almost_equal(res.corrected_e1, e1_exp, decimal=decimal_shape)
         np.testing.assert_almost_equal(res.corrected_e2, e2_exp, decimal=decimal_shape)
 
+    # Minimal 3x3 symmetric PSF hits exact e1 = e2 = 0 without rounding noise,
+    # reliably triggering the 0/0 -> NaN bug in unfixed shearmult.
+    psf_im_sym = galsim.Image(
+        np.array([[1., 2., 1.], [2., 4., 2.], [1., 2., 1.]]),
+        scale=0.2,
+    )
+    for est in ('BJ', 'LINEAR', 'REGAUSS'):
+        res = galsim.hsm.EstimateShear(gal_im, psf_im_sym, shear_est=est)
+        assert res.moments_status == 0
+        assert np.isfinite(res.corrected_e1)
+        assert np.isfinite(res.corrected_e2)
+
 
 if __name__ == "__main__":
     runtests(__file__)
