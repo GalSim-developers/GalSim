@@ -9,5 +9,6 @@ recursive-include galsim/share *
 prune galsim/share/COSMOS_*_training_sample
 exclude galsim/share/COSMOS_*_training_sample.tar.gz
 prune galsim/share/AEGIS
+prune galsim/share/roman
 recursive-exclude galsim/share .DS_Store
 global-exclude .gitignore SCons* __pycache__

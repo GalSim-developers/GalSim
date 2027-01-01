@@ -48,7 +48,7 @@ def test_roman_phot():
     )
     PA = 112*galsim.degrees  # Random.
     date = datetime.datetime(2025, 5, 16)  # NGR's 100th birthday.
-    wcs_dict = galsim.roman.getWCS(PA=PA, world_pos=world_pos, date=date)
+    wcs_dict = galsim.roman.getWCS(telescope_PA=PA, world_pos=world_pos, date=date)
     wcs = wcs_dict[5]
 
     t0 = time.time()

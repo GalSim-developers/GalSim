@@ -35,7 +35,7 @@ script_name = 'galsim_download_cosmos'
 progress_interval_mb = 100
 
 def parse_args(command_args):
-    """Handle the command line arguments using either argparse (if available) or optparse.
+    """Handle the command line arguments using argparse.
     """
     # Another potential option we might want to add is to download the smaller training sample
     # rather than the full 4 GB file.  Right now, this just downloads the larger catalog.
@@ -145,10 +145,10 @@ def open_url(url, logger):
         try:
             response = urlopen(url, timeout=60)
             if attempt:
-                logger.warning("Retry succeeded. Zenodo accepted the request.")
+                logger.warning("Retry succeeded.")
             return response
         except HTTPError as e:
-            if e.code != 429 or attempt == 2:
+            if e.code not in (429, 503) or attempt == 2:
                 raise
             delay = int(e.headers.get('Retry-After', 60))
             e.close()

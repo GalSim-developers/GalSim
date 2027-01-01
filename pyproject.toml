@@ -14,9 +14,11 @@ repository = "https://github.com/GalSim-developers/GalSim"
 [project.scripts]
 galsim = "galsim.__main__:run_main"
 galsim_download_cosmos = "galsim.download_cosmos:run_main"
+galsim_download_roman = "galsim.download_roman:run_main"
 
 [project.optional-dependencies]
 test = ["pytest", "pytest-xdist", "pytest-timeout", "scipy", "pyyaml"]
+roman = ["crds", "asdf-astropy", "asdf-transform-schemas>=0.6"]
 
 [build-system]
 requires = ["numpy>=1.17", "pybind11>=2.2", "setuptools>=38"]

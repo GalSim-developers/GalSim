@@ -26,7 +26,7 @@ import galsim.download_cosmos  # Not imported automatically
 from galsim_test_helpers import *
 
 # This file tests the galsim_download_cosmos executable.
-# We use a lock of mocking to do these tests.  We mock user input, urlopen, and more.
+# We use a lot of mocking to do these tests.  We mock user input, urlopen, and more.
 # The directory fake_cosmos has a tarball for the 23.5 sample and a directory for 25.2.
 # So we use these separately at times when we need one or the other to exist.
 
@@ -164,8 +164,9 @@ def test_query():
 # Need to call these before each time make_logger is repeated.  Else duplicate handles.
 def remove_handler():
     logger = logging.getLogger('galsim')
-    for handler in logger.handlers:
+    for handler in list(logger.handlers):
         logger.removeHandler(handler)
+        handler.close()
 
 @timer
 def test_names():
@@ -406,6 +407,14 @@ def test_download():
         print('Start download with verbosity = 2')
         download(True, response, target, meta, args, logger)
         assert os.path.getsize(target) == 800
+
+    # Also retry a temporary server overload (503), using the default delay if none is provided.
+    unavailable = HTTPError(url, 503, 'Service Unavailable', {}, None)
+    with mock.patch('galsim.download_cosmos.urlopen', side_effect=[unavailable, fake_urlopen(url)]), \
+         mock.patch('time.sleep') as sleep:
+        response = open_url(url, logger)
+        sleep.assert_called_once_with(60)
+        assert get_meta(url, response, logger)['Content-Length'] == '728'
 
     # Zenodo can send the archive in chunks without specifying its total size.
     chunked = fake_urlopen(url)

@@ -18,9 +18,10 @@
 
 from . import addReciprocityFailure, applyNonlinearity, applyIPC
 from . import n_pix, exptime, dark_current, read_noise, gain
-from . import stray_light_fraction, thermal_backgrounds
+from . import stray_light_fraction
 from .roman_psfs import getPSF
-from .roman_bandpass import getBandpass, getBandpasses
+from .roman_bandpass import getBandpass
+from . import normalize_filter
 from .roman_wcs import getWCS
 from .roman_backgrounds import getSkyLevel
 from ..config import ParseAberrations, BandpassBuilder, GetAllParams, GetRNG
@@ -108,14 +109,14 @@ class RomanBandpassBuilder(BandpassBuilder):
             the constructed Bandpass object.
         """
         req = {'name': str}
-        kwargs, safe = GetAllParams(config, base, req=req)
+        kwargs, safe = GetAllParams(config, base, req=req, opt={'SCA': int})
 
         name = kwargs['name']
         if name == 'W149':
             from ..deprecated import depr
             depr('W149', 2.5, 'W146', 'Note: this is to match current Roman filter naming schemes')
             name = 'W146'
-        bandpass = getBandpass(name)
+        bandpass = getBandpass(name, SCA=kwargs.get('SCA'))
 
         return bandpass, safe
 
@@ -172,7 +173,8 @@ class RomanSCAImageBuilder(ScatteredImageBuilder):
         params = GetAllParams(config, base, req=req, opt=opt, ignore=ignore+extra_ignore)[0]
 
         self.sca = params['SCA']
-        self.filter = params['filter']  # filter is the name, bandpass will be the built Bandpass.
+        # filter is the name, bandpass will be the built Bandpass.
+        self.filter = normalize_filter(params['filter'])
         base['SCA'] = self.sca
 
         self.exptime = params.get('exptime', exptime)  # Default is roman standard exposure time.
@@ -190,7 +192,8 @@ class RomanSCAImageBuilder(ScatteredImageBuilder):
                                       base.get('stamp',{}).get('draw_method','auto'))
 
         pointing = CelestialCoord(ra=params['ra'], dec=params['dec'])
-        wcs = getWCS(world_pos=pointing, SCAs=self.sca, date=params['date'])[self.sca]
+        self.date = params['date']
+        wcs = getWCS(world_pos=pointing, SCAs=self.sca, date=self.date)[self.sca]
 
         # GalSim expects a wcs in the image field.
         config['wcs'] = wcs
@@ -203,8 +206,11 @@ class RomanSCAImageBuilder(ScatteredImageBuilder):
 
     def getBandpass(self, filter_name):
         if not hasattr(self, 'all_roman_bp'):
-            self.all_roman_bp = getBandpasses(include_all_bands=True)
-        return self.all_roman_bp[filter_name]
+            self.all_roman_bp = {}
+        key = (self.sca, filter_name)
+        if key not in self.all_roman_bp:
+            self.all_roman_bp[key] = getBandpass(filter_name, SCA=self.sca)
+        return self.all_roman_bp[key]
 
     def addNoise(self, image, config, base, image_num, obj_num, current_var, logger):
         """Add the final noise to a Scattered image
@@ -218,6 +224,8 @@ class RomanSCAImageBuilder(ScatteredImageBuilder):
             current_var:    The current noise variance in each postage stamps.
             logger:         If given, a logger object to log progress.
         """
+        from . import thermal_backgrounds
+
         base['current_noise_image'] = base['current_image']
         wcs = base['wcs']
         bp = base['bandpass']
@@ -228,7 +236,8 @@ class RomanSCAImageBuilder(ScatteredImageBuilder):
         # value added to sky_image.  So technically, this includes things that aren't just sky.
         # E.g. includes dark_current and thermal backgrounds.
         sky_image = image.copy()
-        sky_level = getSkyLevel(bp, world_pos=wcs.toWorld(image.true_center))
+        sky_level = getSkyLevel(bp, world_pos=wcs.toWorld(image.true_center),
+                                date=self.date, exptime=self.exptime)
         logger.debug('Adding sky_level = %s',sky_level)
         if self.stray_light:
             logger.debug('Stray light fraction = %s',stray_light_fraction)
@@ -240,7 +249,7 @@ class RomanSCAImageBuilder(ScatteredImageBuilder):
         if self.thermal_background:
             tb = thermal_backgrounds[self.filter] * self.exptime
             logger.debug('Adding thermal background: %s',tb)
-            sky_image += thermal_backgrounds[self.filter] * self.exptime
+            sky_image += tb
 
         # The image up to here is an expectation value.
         # Realize it as an integer number of photons.
@@ -289,7 +298,7 @@ class RomanSCAImageBuilder(ScatteredImageBuilder):
         # TODO: Add read_noise1
         if self.ipc:
             logger.debug("Applying IPC")
-            applyIPC(image)
+            applyIPC(image, SCA=self.sca)
 
         if self.read_noise:
             logger.debug("Adding read noise %s",read_noise)
