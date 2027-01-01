@@ -28,7 +28,7 @@ import numpy as np
 from astropy import units
 import copy
 
-from .gsobject import GSObject
+from .gsobject import GSObject, _drawing_context, _low_mem
 from .sed import SED
 from .bandpass import Bandpass
 from .position import Position, _PositionD
@@ -483,7 +483,7 @@ class ChromaticObject:
         # The dict __getitem__ function acts like a function of wavelength returning profiles,
         # which is what the integrator needs.
         effective_prof_image = integrator(profile_dict.__getitem__, bandpass, image,
-                                          {'method': 'no_pixel'})
+                                          {'method': 'no_pixel', 'low_mem': _low_mem.get()})
 
         # Use the calculated stepk, maxk directly here.
         return InterpolatedImage(effective_prof_image, gsparams=gsparams,
@@ -2245,7 +2245,8 @@ class ChromaticTransformation(ChromaticObject):
             # Use the wavelengths at which we interpolated the profile rather than draw this at
             # new wavelengths. The implementation below would be both inefficient and inaccurate
             # compared to using the interpolation wavelengths.
-            prof = self._get_effective_prof(bandpass, None, integrator, self.gsparams)
+            with _drawing_context(kwargs.get('low_mem', False)):
+                prof = self._get_effective_prof(bandpass, None, integrator, self.gsparams)
             image = prof.drawImage(image=image, **kwargs)
         elif kwargs.get('method',None) == 'phot':
             # Need to calculate n_photons now using the fiducial profile, not self.original,
@@ -3163,8 +3164,10 @@ class ChromaticConvolution(ChromaticObject):
 
         # Collapse inseparable profiles and chromatic normalizations into one effective profile
         # Note that at this point, insep_obj.sed should *not* be None.
-        effective_prof = ChromaticConvolution._effective_prof_cache(
-                insep_obj, bandpass, iimult, integrator, self._gsparams)
+        # low_mem affects how we draw the samples, but doesn't change the cache key.
+        with _drawing_context(kwargs.get('low_mem', False)):
+            effective_prof = ChromaticConvolution._effective_prof_cache(
+                    insep_obj, bandpass, iimult, integrator, self._gsparams)
 
         # append effective profile to separable profiles (which should all be GSObjects)
         sep_profs.append(effective_prof)

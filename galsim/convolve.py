@@ -24,7 +24,7 @@ import copy
 
 from . import _galsim
 from .gsparams import GSParams
-from .gsobject import GSObject
+from .gsobject import GSObject, _low_mem
 from .utilities import lazy_property
 from .errors import GalSimError, galsim_warn
 from . import chromatic as chrom
@@ -394,6 +394,8 @@ class Convolution(GSObject):
 
     def _drawReal(self, image, jac=None, offset=(0.,0.), flux_scaling=1.):
         if len(self.obj_list) == 1:
+            if _low_mem.get():
+                super()._free_mem()
             self.obj_list[0]._drawReal(image, jac, offset, flux_scaling)
         elif len(self.obj_list) == 2:
             try:
@@ -403,10 +405,14 @@ class Convolution(GSObject):
             except (AttributeError, RuntimeError):
                 raise GalSimError(
                     "At least one profile in %s does not implement real-space convolution"%self) from None
+            if _low_mem.get():
+                self._free_mem()
         else:
             raise GalSimError("Cannot use real_space convolution for >2 profiles")
 
     def _shoot(self, photons, rng):
+        if _low_mem.get():
+            super()._free_mem()
         self.obj_list[0]._shoot(photons, rng)
         # It may be necessary to shuffle when convolving because we do not have a
         # gaurantee that the convolvee's photons are uncorrelated, e.g., they might
@@ -418,12 +424,19 @@ class Convolution(GSObject):
             photons.convolve(p1, rng)
 
     def _drawKImage(self, image, jac=None):
+        if _low_mem.get():
+            super()._free_mem()
         self.obj_list[0]._drawKImage(image, jac)
         if len(self.obj_list) > 1:
             im1 = image.copy()
             for obj in self.obj_list[1:]:
                 obj._drawKImage(im1, jac)
                 image *= im1
+
+    def _free_mem(self):
+        super()._free_mem()
+        for obj in self.obj_list:
+            obj._free_mem()
 
     def __getstate__(self):
         d = self.__dict__.copy()

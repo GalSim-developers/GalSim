@@ -23,7 +23,7 @@ import numpy as np
 import math
 import copy
 
-from .gsobject import GSObject
+from .gsobject import GSObject, _low_mem
 from .gsparams import GSParams
 from .image import Image
 from .bounds import _BoundsI
@@ -628,10 +628,15 @@ class InterpolatedImage(GSObject):
             else:
                 # If not a bool, then value is max_maxk
                 self._sbii.calculateMaxK(float(calculate_maxk))
-            self.__dict__.pop('_sbp')  # Need to remake it.
-            return self._sbii.maxK() / max_scale
+            maxk = self._sbii.maxK() / max_scale
+            self._free_mem()  # We'll need to remake it, since maxk changed.
+            return maxk
         else:
             return self._x_interpolant.krange / max_scale
+
+    def _free_mem(self):
+        super()._free_mem()
+        self.__dict__.pop('_sbii', None)
 
     def __eq__(self, other):
         return (self is other or
@@ -729,15 +734,21 @@ class InterpolatedImage(GSObject):
     def _shoot(self, photons, rng):
         with convert_cpp_errors():
             self._sbp.shoot(photons._pa, rng._rng)
+        if _low_mem.get():
+            self._free_mem()
 
     def _drawReal(self, image, jac=None, offset=(0.,0.), flux_scaling=1.):
         dx,dy = offset
         _jac = 0 if jac is None else jac.__array_interface__['data'][0]
         self._sbp.draw(image._image, image.scale, _jac, dx, dy, flux_scaling)
+        if _low_mem.get():
+            self._free_mem()
 
     def _drawKImage(self, image, jac=None):
         _jac = 0 if jac is None else jac.__array_interface__['data'][0]
         self._sbp.drawK(image._image, image.scale, _jac)
+        if _low_mem.get():
+            self._free_mem()
 
 
 def _InterpolatedImage(image, x_interpolant=Quintic(), k_interpolant=Quintic(),

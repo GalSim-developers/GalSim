@@ -22,7 +22,7 @@ import numpy as np
 
 from . import _galsim
 from .gsparams import GSParams
-from .gsobject import GSObject
+from .gsobject import GSObject, _low_mem
 from .position import PositionD
 from .utilities import lazy_property, doc_inherit
 from .errors import GalSimRangeError, GalSimValueError, GalSimIncompatibleValuesError
@@ -252,11 +252,11 @@ class RandomKnots(GSObject):
     def __setstate__(self, d):
         self.__dict__ = d
 
-    @property
+    @lazy_property
     def _maxk(self):
         return self._sbp.maxK()
 
-    @property
+    @lazy_property
     def _stepk(self):
         return self._sbp.stepK()
 
@@ -281,10 +281,21 @@ class RandomKnots(GSObject):
 
     def _shoot(self, photons, rng):
         self._sbp.shoot(photons._pa, rng._rng)
+        if _low_mem.get():
+            self._free_mem()
 
     def _drawKImage(self, image, jac=None):
         _jac = 0 if jac is None else jac.__array_interface__['data'][0]
         self._sbp.drawK(image._image, image.scale, _jac)
+        if _low_mem.get():
+            self._free_mem()
+
+    def _free_mem(self):
+        # The sampling values depend only on the realized knot positions.
+        if '_sbp' in self.__dict__:
+            self._stepk = self._sbp.stepK()
+            self._maxk = self._sbp.maxK()
+        super()._free_mem()
 
     # For all the transformations methods, apply to the internal profile, and remake points
     # in the correct locations.  This makes fft drawing much faster than the normal way

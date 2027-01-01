@@ -22,7 +22,7 @@ import numpy as np
 import copy
 
 from .gsparams import GSParams
-from .gsobject import GSObject
+from .gsobject import GSObject, _low_mem
 from .utilities import lazy_property
 from . import _galsim
 from .photon_array import PhotonArray
@@ -302,6 +302,8 @@ class Sum(GSObject):
         return np.sum(kv_list)
 
     def _drawReal(self, image, jac=None, offset=(0.,0.), flux_scaling=1.):
+        if _low_mem.get():
+            super()._free_mem()
         self.obj_list[0]._drawReal(image, jac, offset, flux_scaling)
         if len(self.obj_list) > 1:
             im1 = image.copy()
@@ -310,6 +312,8 @@ class Sum(GSObject):
                 image += im1
 
     def _shoot(self, photons, rng):
+        if _low_mem.get():
+            super()._free_mem()
         # We probabilistically choose a component for each photon based on the
         # relative absolute flux density of that component.
         comp_flux = np.array([obj.positive_flux + obj.negative_flux for obj in self._obj_list])
@@ -336,6 +340,9 @@ class Sum(GSObject):
             use = (use_k == kk)  # True for each photon where this is the object to shoot from
             this_n = np.sum(use)
             if this_n == 0:
+                # This component may have been used in an earlier batch.
+                if _low_mem.get():
+                    obj._free_mem()
                 continue
             temp = PhotonArray(this_n)
             temp._copyFrom(photons, slice(None), use, do_xy=False, do_flux=False)
@@ -346,12 +353,19 @@ class Sum(GSObject):
             photons._copyFrom(temp, use, slice(None))
 
     def _drawKImage(self, image, jac=None):
+        if _low_mem.get():
+            super()._free_mem()
         self.obj_list[0]._drawKImage(image, jac)
         if len(self.obj_list) > 1:
             im1 = image.copy()
             for obj in self.obj_list[1:]:
                 obj._drawKImage(im1, jac)
                 image += im1
+
+    def _free_mem(self):
+        super()._free_mem()
+        for obj in self.obj_list:
+            obj._free_mem()
 
     def __getstate__(self):
         d = self.__dict__.copy()

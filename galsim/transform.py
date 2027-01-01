@@ -24,7 +24,7 @@ import cmath
 import copy
 
 from . import _galsim
-from .gsobject import GSObject
+from .gsobject import GSObject, _low_mem
 from .gsparams import GSParams
 from .utilities import lazy_property, WeakMethod
 from .position import PositionD, _PositionD, parse_pos_args
@@ -575,6 +575,8 @@ class Transformation(GSObject):
         return self._original._kValue(fwdT_kpos) * self._kfactor(kpos.x, kpos.y)
 
     def _drawReal(self, image, jac=None, offset=(0.,0.), flux_scaling=1.):
+        if _low_mem.get():
+            super()._free_mem()
         dx, dy = offset
         if self._has_offset:
             if jac is not None:
@@ -589,6 +591,8 @@ class Transformation(GSObject):
         self._original._drawReal(image, jac, (dx, dy), flux_scaling)
 
     def _shoot(self, photons, rng):
+        if _low_mem.get():
+            super()._free_mem()
         self._original._shoot(photons, rng)
         photons.x, photons.y = self._fwd(photons.x, photons.y)
         photons.x += self._dx
@@ -596,6 +600,8 @@ class Transformation(GSObject):
         photons.scaleFlux(self._flux_scaling)
 
     def _drawKImage(self, image, jac=None):
+        if _low_mem.get():
+            super()._free_mem()
         jac1 = self._jac if jac is None else jac if self._jac is None else jac.dot(self._jac)
         self._original._drawKImage(image, jac1)
 
@@ -605,6 +611,10 @@ class Transformation(GSObject):
                                       self._dx, self._dy, self._flux_scaling)
         elif abs(self._flux_scaling-1.) > self._gsparams.kvalue_accuracy:
             image *= self._flux_scaling
+
+    def _free_mem(self):
+        super()._free_mem()
+        self._original._free_mem()
 
 
 def _Transform(obj, jac=None, offset=(0.,0.), flux_ratio=1.):
