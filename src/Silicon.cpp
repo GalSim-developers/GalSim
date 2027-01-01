@@ -396,8 +396,8 @@ namespace galsim {
         // Now add in the displacements
         const int nx = target.getNCol();
         const int ny = target.getNRow();
-        const int step = target.getStep();
-        const int stride = target.getStride();
+        const ptrdiff_t step = target.getStep();
+        const ptrdiff_t stride = target.getStride();
 
         T* targetData = target.getData();
         const int npix = nx * ny;
@@ -985,8 +985,8 @@ namespace galsim {
 #endif
 
             // Fill target with the area in each pixel.
-            const int skip = target.getNSkip();
-            const int step = target.getStep();
+            const ptrdiff_t skip = target.getNSkip();
+            const ptrdiff_t step = target.getStep();
             T* ptr = target.getData();
 
             for (int j=j1; j<=j2; ++j, ptr+=skip) {
@@ -1012,8 +1012,8 @@ namespace galsim {
             // Cycle through the pixels in the target image and add
             // the (small) distortions due to tree rings.
             // Then write the area to the target image.
-            const int skip = target.getNSkip();
-            const int step = target.getStep();
+            const ptrdiff_t skip = target.getNSkip();
+            const ptrdiff_t step = target.getStep();
             T* ptr = target.getData();
 
             // Temporary space.
@@ -1086,8 +1086,8 @@ namespace galsim {
 
         // work out minimum and maximum addresses of image data in memory
         T *targetDataStart, *targetDataEnd;
-        int step = target.getStep();
-        int stride = target.getStride();
+        ptrdiff_t step = target.getStep();
+        ptrdiff_t stride = target.getStride();
         T *data = target.getData();
         int ncol = target.getNCol();
         int nrow = target.getNRow();
@@ -1234,8 +1234,8 @@ namespace galsim {
 
         double* deltaData = _delta.getData();
         T* targetData = target.getData();
-        const int skip = target.getNSkip();
-        const int step = target.getStep();
+        const ptrdiff_t skip = target.getNSkip();
+        const ptrdiff_t step = target.getStep();
         const int nrow = target.getNRow();
         const int ncol = target.getNCol();
         const int npix = ncol*nrow;
@@ -1253,7 +1253,7 @@ namespace galsim {
             for (int p=0; p<npix; p++) {
                 // If step == 1, then for the first row, k = p.
                 // After the first row, there may be additional skips of j*skip.
-                int k = p + (p/ncol)*skip;
+                ptrdiff_t k = p + (p/ncol)*skip;
                 // NB. The compiler will optimize these branches away,
                 //     since plus and zero_delta are compile-time constants.
                 if (plus)
@@ -1273,7 +1273,7 @@ namespace galsim {
             for (int p=0; p<npix; p++) {
                 // If step != 1, then for the first row, k = p * step.
                 // After the first row, there may be additional skips of j * skip.
-                int k = p*step + (p/ncol)*skip;
+                ptrdiff_t k = p*step + (p/ncol)*skip;
                 if (plus)
                     targetData[k] += deltaData[p];
                 else
@@ -1377,8 +1377,8 @@ namespace galsim {
         // delta image
         int deltaXMin = _delta.getXMin();
         int deltaYMin = _delta.getYMin();
-        int deltaStep = _delta.getStep();
-        int deltaStride = _delta.getStride();
+        ptrdiff_t deltaStep = _delta.getStep();
+        ptrdiff_t deltaStride = _delta.getStride();
 
         int emptypolySize = _emptypoly.size();
 
@@ -1518,7 +1518,7 @@ namespace galsim {
             }
 
             if (b.includes(ix, iy)) {
-                int deltaIdx = (ix - deltaXMin) * deltaStep + (iy - deltaYMin) * deltaStride;
+                ptrdiff_t deltaIdx = (ix - deltaXMin) * deltaStep + (iy - deltaYMin) * deltaStride;
 #ifdef _OPENMP
 #pragma omp atomic
 #endif

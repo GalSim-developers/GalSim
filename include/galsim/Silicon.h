@@ -293,7 +293,7 @@ namespace galsim
         // need to keep a pointer to the last target image's data, its length and
         // its data type so we can release it on the GPU later
         void* _targetData;
-        int _targetDataLength;
+        ptrdiff_t _targetDataLength;
         bool _targetIsDouble;
     };
 

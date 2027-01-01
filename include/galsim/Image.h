@@ -57,7 +57,7 @@ struct Traits<std::complex<T> >
 namespace galsim {
 
     template <typename T>
-    std::shared_ptr<T> allocateAlignedMemory(int n);
+    std::shared_ptr<T> allocateAlignedMemory(ptrdiff_t n);
 
     /**
      *  @brief Exception class usually thrown by images.
@@ -207,12 +207,12 @@ namespace galsim {
         /**
          *  @brief Return the number of elements between rows in memory.
          */
-        int getStride() const { return _stride; }
+        ptrdiff_t getStride() const { return _stride; }
 
         /**
          *  @brief Return the number of elements between cols in memory.
          */
-        int getStep() const { return _step; }
+        ptrdiff_t getStep() const { return _step; }
 
         /**
          *  @brief Return the number of columns in the image
@@ -227,7 +227,7 @@ namespace galsim {
         /**
          *  @brief Return the number of columns to skip at the end of each row when iterating.
          */
-        int getNSkip() const { return _stride - _ncol*_step; }
+        ptrdiff_t getNSkip() const { return _stride - _ncol*_step; }
 
         /**
          *  @brief Return whether the data is contiguous in memory.
@@ -341,8 +341,8 @@ namespace galsim {
         T* _data;                     // pointer to be used for this image
         const T* _maxptr;             // one-past-the-end of space allocated for the original image
         ptrdiff_t _nElements;         // number of elements allocated in memory
-        int _step;                    // number of elements between cols (normally 1)
-        int _stride;                  // number of elements between rows (!= width for subimages)
+        ptrdiff_t _step;              // number of elements between cols (normally 1)
+        ptrdiff_t _stride;            // number of elements between rows (!= width for subimages)
         int _ncol;                    // number of columns
         int _nrow;                    // number of rows
 
@@ -356,7 +356,7 @@ namespace galsim {
          *  @brief Constructor is protected since a BaseImage is a virtual base class.
          */
         BaseImage(T* data, const T* maxptr, ptrdiff_t nElements, shared_ptr<T> owner,
-                  int step, int stride, const Bounds<int>& b) :
+                  ptrdiff_t step, ptrdiff_t stride, const Bounds<int>& b) :
             AssignableToImage<T>(b),
             _owner(owner), _data(data), _maxptr(maxptr), _nElements(nElements),
             _step(step), _stride(stride),
@@ -418,7 +418,7 @@ namespace galsim {
          *  @brief Direct constructor given all the necessary information
          */
         ConstImageView(T* data, const T* maxptr, ptrdiff_t nElements, const shared_ptr<T>& owner,
-                       int step, int stride, const Bounds<int>& b) :
+                       ptrdiff_t step, ptrdiff_t stride, const Bounds<int>& b) :
             BaseImage<T>(data,maxptr,nElements,owner,step,stride,b) {}
 
         /**
@@ -475,7 +475,7 @@ namespace galsim {
          *  @brief Direct constructor given all the necessary information
          */
         ImageView(T* data, const T* maxptr, ptrdiff_t nElements, const shared_ptr<T>& owner,
-                  int step, int stride, const Bounds<int>& b) :
+                  ptrdiff_t step, ptrdiff_t stride, const Bounds<int>& b) :
             BaseImage<T>(data, maxptr, nElements, owner, step, stride, b) {}
 
         /**

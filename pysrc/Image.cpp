@@ -25,7 +25,7 @@ namespace galsim {
 
     template <typename T>
     static ImageView<T>* MakeFromArray(
-        size_t idata, int step, int stride, const Bounds<int>& bounds)
+        size_t idata, ptrdiff_t step, ptrdiff_t stride, const Bounds<int>& bounds)
     {
         T* data = reinterpret_cast<T*>(idata);
         // Note: use ptrdiff_t for these to make sure the product that becomes
@@ -49,7 +49,7 @@ namespace galsim {
     {
         py::class_<BaseImage<T> >(_galsim, ("BaseImage" + suffix).c_str());
 
-        typedef ImageView<T>* (*Make_func)(size_t, int, int, const Bounds<int>&);
+        typedef ImageView<T>* (*Make_func)(size_t, ptrdiff_t, ptrdiff_t, const Bounds<int>&);
         py::class_<ImageView<T>, BaseImage<T> >(_galsim, ("ImageView" + suffix).c_str())
             .def(py::init((Make_func)&MakeFromArray));
 

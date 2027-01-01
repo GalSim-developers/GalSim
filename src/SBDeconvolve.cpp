@@ -82,7 +82,7 @@ namespace galsim {
         const int m = im.getNCol();
         const int n = im.getNRow();
         std::complex<T>* ptr = im.getData();
-        int skip = im.getNSkip();
+        ptrdiff_t skip = im.getNSkip();
         assert(im.getStep() == 1);
 
         for (int j=0; j<n; ++j,ky0+=dky,ptr+=skip) {
@@ -118,7 +118,7 @@ namespace galsim {
         const int m = im.getNCol();
         const int n = im.getNRow();
         std::complex<T>* ptr = im.getData();
-        int skip = im.getNSkip();
+        ptrdiff_t skip = im.getNSkip();
         assert(im.getStep() == 1);
 
         for (int j=0; j<n; ++j,kx0+=dkxy,ky0+=dky,ptr+=skip) {

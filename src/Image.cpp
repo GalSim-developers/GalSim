@@ -21,7 +21,9 @@
 
 #include <sstream>
 #include <numeric>
+#include <cstdint>
 #include <cstring>
+#include <new>
 
 #include "fftw3.h"
 #include "fmath/fmath.hpp"  // Use their compiler checks for the right SSE to include.
@@ -124,15 +126,17 @@ struct AlignedDeleter {
 };
 
 template <typename T>
-std::shared_ptr<T> allocateAlignedMemory(int n)
+std::shared_ptr<T> allocateAlignedMemory(ptrdiff_t n)
 {
     // This bit is based on the answers here:
     // http://stackoverflow.com/questions/227897/how-to-allocate-aligned-memory-only-using-the-standard-library/227900
     // The point of this is to get the _data pointer aligned to a 16 byte (128 bit) boundary.
     // Arrays that are so aligned can use SSE operations and so can be much faster than
     // non-aligned memroy.  FFTW in particular is faster if it gets aligned data.
-    char* mem = new char[n * sizeof(T) + sizeof(char*) + 15];
-    T* data = reinterpret_cast<T*>( (uintptr_t)(mem + sizeof(char*) + 15) & ~(size_t) 0x0F );
+    const size_t overhead = sizeof(char*) + 15;
+    if (size_t(n) > (SIZE_MAX - overhead) / sizeof(T)) throw std::bad_array_new_length();
+    char* mem = new char[n * sizeof(T) + overhead];
+    T* data = reinterpret_cast<T*>( (uintptr_t)(mem + overhead) & ~(size_t) 0x0F );
     ((char**)data)[-1] = mem;
     std::shared_ptr<T> owner(data, AlignedDeleter<T>());
     return owner;
@@ -369,8 +373,7 @@ ConstImageView<T> BaseImage<T>::subImage(const Bounds<int>& bounds) const
             "Subimage bounds (" << bounds << ") are outside original image bounds (" <<
             this->_bounds << ")";
     }
-    ptrdiff_t off = (bounds.getYMin() - this->_bounds.getYMin()) * _stride
-        + (bounds.getXMin() - this->_bounds.getXMin()) * _step;
+    ptrdiff_t off = this->addressPixel(bounds.getXMin(), bounds.getYMin());
     T* newdata = _data + off;
     assert(ok_ptr(newdata));
     return ConstImageView<T>(newdata,_maxptr,0,_owner,_step,_stride,bounds);
@@ -385,8 +388,7 @@ ImageView<T> ImageView<T>::subImage(const Bounds<int>& bounds)
             "Subimage bounds (" << bounds << ") are outside original image bounds (" <<
             this->_bounds << ")";
     }
-    ptrdiff_t off = (bounds.getYMin() - this->_bounds.getYMin()) * this->_stride
-        + (bounds.getXMin() - this->_bounds.getXMin()) * this->_step;
+    ptrdiff_t off = this->addressPixel(bounds.getXMin(), bounds.getYMin());
     T* newdata = this->_data + off;
     assert(this->ok_ptr(newdata));
     return ImageView<T>(newdata,this->_maxptr,0,this->_owner,this->_step,this->_stride,bounds);
@@ -399,7 +401,7 @@ ImageView<T> ImageView<T>::subImage(const Bounds<int>& bounds)
 // ptr and ptrwrap should be at the start of the respective rows.
 // At the end of this function, each will be one past the end of the row.
 template <typename T>
-void wrap_row(T*& ptr, T*& ptrwrap, int m, int step)
+void wrap_row(T*& ptr, T*& ptrwrap, int m, ptrdiff_t step)
 {
     // Add contents of row j to row jj
     if (step == 1)
@@ -409,7 +411,7 @@ void wrap_row(T*& ptr, T*& ptrwrap, int m, int step)
 }
 
 template <typename T>
-void wrap_cols(T*& ptr, int m, int mwrap, int i1, int i2, int step)
+void wrap_cols(T*& ptr, int m, int mwrap, int i1, int i2, ptrdiff_t step)
 {
     int ii = i2 - (i2 % mwrap);
     if (ii == i2) ii = i1;
@@ -449,7 +451,7 @@ void wrap_cols(T*& ptr, int m, int mwrap, int i1, int i2, int step)
 // At the end of this function, ptr will be one past the end of the row, and ptrskip will be
 // one before the beginning.
 template <typename T>
-void wrap_row_conj(T*& ptr, T*& ptrwrap, int m, int step)
+void wrap_row_conj(T*& ptr, T*& ptrwrap, int m, ptrdiff_t step)
 {
     if (step == 1)
         for(; m; --m) *ptrwrap-- += CONJ(*ptr++);
@@ -459,7 +461,7 @@ void wrap_row_conj(T*& ptr, T*& ptrwrap, int m, int step)
 
 // If j == jj, this needs to be slightly different.
 template <typename T>
-void wrap_row_selfconj(T*& ptr, T*& ptrwrap, int m, int step)
+void wrap_row_selfconj(T*& ptr, T*& ptrwrap, int m, ptrdiff_t step)
 {
     if (step == 1)
         for(int i=(m+1)/2; i; --i,++ptr,--ptrwrap) {
@@ -479,7 +481,7 @@ void wrap_row_selfconj(T*& ptr, T*& ptrwrap, int m, int step)
 // ptr1 and ptr2 should start at the the pointer for i=mwrap within the two rows.
 // At the end of this function, they will each be one past the end of the rows.
 template <typename T>
-void wrap_hermx_cols_pair(T*& ptr1, T*& ptr2, int m, int mwrap, int step)
+void wrap_hermx_cols_pair(T*& ptr1, T*& ptr2, int m, int mwrap, ptrdiff_t step)
 {
     // We start the wrapping with col N/2 (aka i2-1), which needs to wrap its conjugate
     // (-N/2) onto itself.
@@ -546,7 +548,7 @@ void wrap_hermx_cols_pair(T*& ptr1, T*& ptr2, int m, int mwrap, int step)
 
 // Wrap a single half-row that is its own conjugate (i.e. j==0)
 template <typename T>
-void wrap_hermx_cols(T*& ptr, int m, int mwrap, int step)
+void wrap_hermx_cols(T*& ptr, int m, int mwrap, ptrdiff_t step)
 {
     xdbg<<"Start hermx_cols\n";
     T* ptrwrap = ptr;
@@ -588,9 +590,9 @@ void wrapImage(ImageView<T> im, const Bounds<int>& b, bool hermx, bool hermy)
     xdbg<<"i1,i2,j1,j2 = "<<i1<<','<<i2<<','<<j1<<','<<j2<<std::endl;
     const int mwrap = i2-i1;
     const int nwrap = j2-j1;
-    const int skip = im.getNSkip();
-    const int step = im.getStep();
-    const int stride = im.getStride();
+    const ptrdiff_t skip = im.getNSkip();
+    const ptrdiff_t step = im.getStep();
+    const ptrdiff_t stride = im.getStride();
     const int m = im.getNCol();
     const int n = im.getNRow();
     T* ptr = im.getData();
@@ -612,8 +614,8 @@ void wrapImage(ImageView<T> im, const Bounds<int>& b, bool hermx, bool hermy)
         T* ptr2 = im.getData() + (n-1)*stride + (i2-1)*step;
 
         // These skips will take us from the end of one row to the i2-1 element in the next row.
-        int skip1 = skip + (i2-1)*step;
-        int skip2 = skip1 - 2*stride; // This is negative.  We add this value to ptr2.
+        ptrdiff_t skip1 = skip + (i2-1)*step;
+        ptrdiff_t skip2 = skip1 - 2*stride; // This is negative.  We add this value to ptr2.
 
         for (int j=0; j<mid; ++j, ptr1+=skip1, ptr2+=skip2) {
             xdbg<<"Wrap rows "<<j<<","<<n-j-1<<" into columns ["<<i1<<','<<i2<<")\n";
@@ -759,8 +761,8 @@ void rfft(const BaseImage<T>& in, ImageView<std::complex<double> > out,
     // cf. http://www.fftw.org/doc/Real_002ddata-DFT-Array-Format.html
     double* xptr = reinterpret_cast<double*>(out.getData());
     const T* ptr = in.getData();
-    const int skip = in.getNSkip();
-    const int step = in.getStep();
+    const ptrdiff_t skip = in.getNSkip();
+    const ptrdiff_t step = in.getStep();
 
     // The FT image that FFTW will return will have FT(0,0) placed at the origin.  We
     // want it placed in the middle instead.  We can make that happen by inverting every other
@@ -852,14 +854,15 @@ void irfft(const BaseImage<T>& in, ImageView<double> out, bool shift_in, bool sh
     // we store it in an image.
     // Also, to put x=0 in center of array, we need to flop the sign of every other element
     // and need to scale by (1/N)^2.
-    double fac = 1./(Nx*Ny);
+    double fac = 1./(double(Nx)*Ny);
 
-    const int start_offset = shift_in ? Nyo2 * in.getStride() : 0;
-    const int mid_offset = shift_in ? 0 : Nyo2 * in.getStride();
+    const ptrdiff_t half = Nyo2 * in.getStride();
+    const ptrdiff_t start_offset = shift_in ? half : 0;
+    const ptrdiff_t mid_offset = shift_in ? 0 : half;
 
     const T* ptr = in.getData() + start_offset;
-    const int skip = in.getNSkip();
-    const int step = in.getStep();
+    const ptrdiff_t skip = in.getNSkip();
+    const ptrdiff_t step = in.getStep();
     if (shift_out) {
         const bool extra_flip = (Nxo2 % 2 == 1);
         if (step == 1) {
@@ -937,12 +940,12 @@ void cfft(const BaseImage<T>& in, ImageView<std::complex<double> > out,
         throw ImageError("cfft requires out.data to be 16 byte aligned");
 
     const T* ptr = in.getData();
-    const int skip = in.getNSkip();
-    const int step = in.getStep();
+    const ptrdiff_t skip = in.getNSkip();
+    const ptrdiff_t step = in.getStep();
     std::complex<double>* kptr = out.getData();
 
     if (shift_out) {
-        double fac = inverse ? 1./(Nx*Ny) : 1.;
+        double fac = inverse ? 1./(double(Nx)*Ny) : 1.;
         if (shift_in && (Nxo2 + Nyo2) % 2 == 1) fac = -fac;
         if (step == 1) {
             for (int j=Ny; j; --j, ptr+=skip, fac=-fac)
@@ -954,7 +957,7 @@ void cfft(const BaseImage<T>& in, ImageView<std::complex<double> > out,
                     *kptr++ = fac * *ptr;
         }
     } else if (inverse) {
-        double fac = 1./(Nx*Ny);
+        double fac = 1./(double(Nx)*Ny);
         if (step == 1) {
             for (int j=Ny; j; --j, ptr+=skip)
                 for (int i=Nx; i; --i)
@@ -1106,12 +1109,12 @@ void ClearDepixelizeCache()
 
 // Helper function to set data to all zeros.  (memset doesn't like being called on complex<T>)
 template <typename T>
-void ZeroData(T* data, int n)
+void ZeroData(T* data, ptrdiff_t n)
 { memset(data, 0, n * sizeof(T)); }
 
 template <typename T>
-void ZeroData(std::complex<T>* data, int n)
-{ memset(reinterpret_cast<T*>(data), 0, 2 * n * sizeof(T)); }
+void ZeroData(std::complex<T>* data, ptrdiff_t n)
+{ memset(reinterpret_cast<T*>(data), 0, n * sizeof(std::complex<T>)); }
 
 template <typename T>
 void ImageView<T>::fill(T x)
@@ -1405,8 +1408,8 @@ inline ImageView<T1>& MultConst(ImageView<T1>& im, T2 x)
     typedef typename ComplexHelper<T1>::real_type RT;
     T1* ptr = im.getData();
     if (ptr) {
-        const int skip = im.getNSkip();
-        const int step = im.getStep();
+        const ptrdiff_t skip = im.getNSkip();
+        const ptrdiff_t step = im.getStep();
         const int nrow = im.getNRow();
         const int ncol = im.getNCol();
         if (step == 1) {
@@ -1442,13 +1445,13 @@ inline ImageView<T1>& MultIm(ImageView<T1>& im1, const BaseImage<T2>& im2)
     typedef typename ComplexHelper<T1>::real_type RT;
     T1* ptr1 = im1.getData();
     if (ptr1) {
-        const int skip1 = im1.getNSkip();
-        const int step1 = im1.getStep();
+        const ptrdiff_t skip1 = im1.getNSkip();
+        const ptrdiff_t step1 = im1.getStep();
         const int nrow = im1.getNRow();
         const int ncol = im1.getNCol();
         const T2* ptr2 = im2.getData();
-        const int skip2 = im2.getNSkip();
-        const int step2 = im2.getStep();
+        const ptrdiff_t skip2 = im2.getNSkip();
+        const ptrdiff_t step2 = im2.getStep();
         if (step1 == 1 && step2 == 1) {
             for (int j=0; j<nrow; j++, ptr1+=skip1, ptr2+=skip2)
                 InnerLoopHelper<RT>::mult_im(ptr1, ptr2, ncol);
