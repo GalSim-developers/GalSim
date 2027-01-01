@@ -817,6 +817,12 @@ class SED:
     def calculateFlux(self, bandpass):
         """Return the flux (photons/cm^2/s) of the `SED` through the `Bandpass` bandpass.
 
+        .. note::
+
+            This function requires the SED to be spectral, since that's the only kind of
+            SED for which a flux is really defined. The equivalent functionality for
+            dimensionless SEDs is `SED.integrate`.
+
         Parameters:
             bandpass:   A `Bandpass` object representing a filter, or None to compute the
                         bolometric flux.  For the bolometric flux the integration limits will be
@@ -828,6 +834,18 @@ class SED:
         """
         if self.dimensionless:
             raise GalSimSEDError("Cannot calculate flux of dimensionless SED.", self)
+        return self.integrate(bandpass)
+
+    def integrate(self, bandpass):
+        """Integrate the product of the SED and the bandpass throughput over wavelength.
+
+        Parameters:
+            bandpass:   A `Bandpass` defining the throughput and wavelength limits, or None
+                        to use unit throughput in the range (0, infinity).
+
+        Returns:
+            The integral in photons/cm^2/s for a spectral SED, or nm for a dimensionless SED.
+        """
         if bandpass is None: # compute bolometric flux
             bandpass = Bandpass(lambda w: 1., 'nm', blue_limit=0., red_limit=SED._bolo_max_wave)
         if len(bandpass.wave_list) > 0 or len(self.wave_list) > 0:
@@ -838,27 +856,40 @@ class SED:
                                        "range for this SED.",
                                        (bandpass.blue_limit, bandpass.red_limit),
                                        self.blue_limit, self.red_limit)
-            wmin = max(self.blue_limit, bandpass.blue_limit)
-            wmax = min(self.red_limit, bandpass.red_limit)
-            if self.fast and isinstance(self._fast_spec, LookupTable):
-                wf = 1./(1.+self.redshift) / bandpass.wave_factor
-                ff = 1./bandpass.wave_factor
-                wmin *= bandpass.wave_factor
-                wmax *= bandpass.wave_factor
-                return self._fast_spec.integrate_product(bandpass._tp, wmin, wmax, wf) * ff
+            if self.fast:
+                table = self._fast_spec
+                wave_factor = flux_factor = 1.
+            elif self.flux_type == 'fphotons':
+                table = self._spec
+                wave_factor = self.wave_factor
+                flux_factor = self.flux_factor
             else:
-                w, _, _ = utilities.combine_wave_list(self, bandpass)
-                if not self.fast and self.flux_type != 'fphotons':
-                    # When not fast, the SED definition is not linear between the wave_list
-                    # points, so this can be slightly inaccurate if the waves are too far apart.
-                    # Add in 100 uniformly spaced points to achieve relative accurace ~few e-6.
-                    w = utilities.merge_sorted([w, np.linspace(w[0], w[-1], 100)])
-                interpolant = (bandpass._tp.interpolant if hasattr(bandpass._tp, 'interpolant')
-                                else 'linear')
-                return _LookupTable(w, bandpass(w), interpolant).integrate_product(self)
+                table = None
+            if all(isinstance(t, LookupTable) and isinstance(t.interpolant, str)
+                   and not t.x_log and not t.f_log for t in (table, bandpass._tp)):
+                wf = wave_factor / ((1.+self.redshift) * bandpass.wave_factor)
+                wmin = max(self.blue_limit, bandpass.blue_limit) * bandpass.wave_factor
+                wmax = min(self.red_limit, bandpass.red_limit) * bandpass.wave_factor
+                ff = flux_factor / bandpass.wave_factor
+                return table.integrate_product(bandpass._tp, wmin, wmax, wf) * ff
+            else:
+                # Use Gauss-Legendre integration with 8 knots in each wavelength interval.
+                # This exactly integrates up to 15th order polynomials on each interval, which
+                # should be more than plenty for the kind of smooth functions that might be used
+                # as an untabulated Bandpass or SED or when the SED has different flux_type.
+                _, weights = self._flux_samples(bandpass)
+                return np.sum(weights)
         else:
             return integ.int1d(lambda w: bandpass(w)*self(w),
                                bandpass.blue_limit, bandpass.red_limit)
+
+    def _flux_samples(self, bandpass):
+        """Return wavelengths and their contributions to the band integral.
+        """
+        self._check_bounds((bandpass.blue_limit, bandpass.red_limit))
+        edges, _, _ = utilities.combine_wave_list(self, bandpass)
+        waves, weights = integ.gauss_legendre_quadrature(edges)
+        return waves, weights * self(waves) * bandpass(waves)
 
     def calculateMagnitude(self, bandpass):
         """Return the `SED` magnitude through a `Bandpass` ``bandpass``.
@@ -1029,16 +1060,14 @@ class SED:
                                  .format(kw)))
 
         # Now actually start calculating things.
-        flux = self.calculateFlux(bandpass)
         if len(self.wave_list) > 0 or len(bandpass.wave_list) > 0:
-            w, _, _ = utilities.combine_wave_list(self, bandpass)
-            interpolant = (bandpass._tp.interpolant if hasattr(bandpass._tp, 'interpolant')
-                            else 'linear')
-            bp = _LookupTable(w, bandpass(w), interpolant)
-            R = lambda w: dcr.get_refraction(w, zenith_angle, **kwargs)
-            Rbar = bp.integrate_product(lambda w: self(w) * R(w)) / flux
-            V = bp.integrate_product(lambda w: self(w) * (R(w)-Rbar)**2) / flux
+            w, weights = self._flux_samples(bandpass)
+            R = dcr.get_refraction(w, zenith_angle, **kwargs)
+            flux = np.sum(weights)
+            Rbar = np.sum(weights * R) / flux
+            V = np.sum(weights * (R - Rbar)**2) / flux
         else:
+            flux = self.calculateFlux(bandpass)
             weight = lambda w: bandpass(w) * self(w)
             Rbar_kernel = lambda w: dcr.get_refraction(w, zenith_angle, **kwargs)
             Rbar = integ.int1d(lambda w: weight(w) * Rbar_kernel(w),
@@ -1072,21 +1101,14 @@ class SED:
         """
         if self.dimensionless:
             raise GalSimSEDError("Cannot calculate seeing moment ratio of dimensionless SED.", self)
-        flux = self.calculateFlux(bandpass)
         if len(self.wave_list) > 0 or len(bandpass.wave_list) > 0:
             # With three things multiplied together, we can't rely on integrate_product
             # being completely accurate if the waves are spaced too far apart, especially with
             # a power law being one of the factors.
-            # So make sure to include a uniform density of points along with the native sed and
-            # bandpass points. The error goes like dx**3, so 100 points should give relative
-            # errors of order ~few e-6.
-            w, _, _ = utilities.combine_wave_list([self, bandpass])
-            w = utilities.merge_sorted([w, np.linspace(w[0], w[-1], 100)])
-            interpolant = (bandpass._tp.interpolant if hasattr(bandpass._tp, 'interpolant')
-                            else 'linear')
-            bp = _LookupTable(w, bandpass(w), interpolant)
-            return bp.integrate_product(lambda w: self(w) * (w/base_wavelength)**(2*alpha)) / flux
+            w, weights = self._flux_samples(bandpass)
+            return np.sum(weights * (w/base_wavelength)**(2*alpha)) / np.sum(weights)
         else:
+            flux = self.calculateFlux(bandpass)
             weight = lambda w: bandpass(w) * self(w)
             kernel = lambda w: (w/base_wavelength)**(2*alpha)
             return integ.int1d(lambda w: weight(w) * kernel(w),
@@ -1241,8 +1263,9 @@ class EmissionLine(SED):
         # Some operations can turn a 0 into 1.e-15, which can lead to large errors
         # when integrating from w+fwhm to max_wave.  So add a second set of 0's at
         # w +- 2*fwhm to make sure it's exactly 0 for most of the range.
+        # Start just above zero since converting fnu to photon flux divides by wavelength.
         spec = LookupTable(
-            [0.0, w-2*fwhm, w-fwhm, w, w+fwhm, w+2*fwhm, max_wave*wave_factor],
+            [1.e-300, w-2*fwhm, w-fwhm, w, w+fwhm, w+2*fwhm, max_wave*wave_factor],
             [0, 0, 0, flux/fwhm, 0, 0, 0],
             interpolant='linear'
         )

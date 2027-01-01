@@ -23,16 +23,24 @@ Integration
 
 .. autodata:: galsim.integ.quadRule
 
-.. autoclass:: galsim.integ.ImageIntegrator
-    :members:
+.. autofunction:: galsim.integ.resolve_integrator
 
-    .. automethod:: galsim.integ.ImageIntegrator.__call__
+.. autoclass:: galsim.integ.ChromaticIntegrator
+    :members:
 
 .. autoclass:: galsim.integ.SampleIntegrator
     :members:
     :show-inheritance:
 
-.. autoclass:: galsim.integ.ContinuousIntegrator
+.. autoclass:: galsim.integ.UniformIntegrator
+    :members:
+    :show-inheritance:
+
+.. autoclass:: galsim.integ.GaussLegendreIntegrator
+    :members:
+    :show-inheritance:
+
+.. autoclass:: galsim.integ.SEDWeightedIntegrator
     :members:
     :show-inheritance:
 

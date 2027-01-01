@@ -38,17 +38,18 @@ from .airy import Airy
 
 
 # Two helper functions to cache the calculation required for _getStepK
-def __calcAtmStepK(lam, r0_500, gsparams):
+@LRU_Cache
+def _calcAtmStepK(lam, r0_500, gsparams):
     # Use a Kolmogorov to get appropriate stepk.
     obj = Kolmogorov(lam=lam, r0_500=r0_500, gsparams=gsparams)
     return obj.stepk
-_calcAtmStepK = LRU_Cache(__calcAtmStepK)
 
-def __calcOptStepK(lam, diam, obscuration, gsparams):
+
+@LRU_Cache
+def _calcOptStepK(lam, diam, obscuration, gsparams):
     # Use an Airy to get appropriate stepk.
     obj = Airy(lam=lam, diam=diam, obscuration=obscuration, gsparams=gsparams)
     return obj.stepk
-_calcOptStepK = LRU_Cache(__calcOptStepK)
 
 
 # Global dict of "pointers" (roughly) to shared memory.

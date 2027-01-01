@@ -489,6 +489,37 @@ def test_trapz_basic():
         check_dep(galsim.integ.trapz, func, 0.1, 1, points=2.3)
 
 @timer
+def test_image_integrator():
+    """Check the deprecated base class import and its use in type checks.
+    """
+    # Importing the former base class name emits the standard deprecation warning.
+    with assert_warns(galsim.GalSimDeprecationWarning):
+        from galsim.integ import ImageIntegrator
+
+    # The former name recognizes the built-in chromatic integrators.
+    assert isinstance(galsim.integ.SampleIntegrator(galsim.integ.quadRule), ImageIntegrator)
+    assert isinstance(galsim.integ.UniformIntegrator(galsim.integ.quadRule), ImageIntegrator)
+    assert isinstance(galsim.integ.GaussLegendreIntegrator(4), ImageIntegrator)
+
+
+@timer
+def test_continuous_integrator():
+    """Check that the former uniform integrator name warns and still works for drawing.
+    """
+    # The deprecated name uses the same rule and grid as UniformIntegrator.
+    bandpass = galsim.Bandpass('1', 'nm', blue_limit=400.0, red_limit=600.0)
+    sed = galsim.SED('1', 'nm', 'fphotons')
+    obj = (galsim.Gaussian(sigma=0.5) * sed).dilate(lambda wave: wave / 500.0)
+    rule = galsim.integ.midptRule
+    old = check_dep(galsim.integ.ContinuousIntegrator, rule, N=4, use_endpoints=False)
+    uniform = galsim.integ.UniformIntegrator(rule, N=4, use_endpoints=False)
+    draw_kwargs = dict(nx=24, ny=24, scale=0.25, dtype=np.float64, method='no_pixel')
+    image = obj.drawImage(bandpass, integrator=old, **draw_kwargs)
+    reference = obj.drawImage(bandpass, integrator=uniform, **draw_kwargs)
+    np.testing.assert_array_equal(image.array, reference.array)
+
+
+@timer
 def test_hsm_depr():
     hsmp = check_dep(galsim.hsm.HSMParams, max_moment_nsig2=25.0)
     assert hsmp.max_moment_nsig2 == 0.
@@ -814,6 +845,17 @@ def test_atredshift():
     np.testing.assert_allclose(image1.array, image2.array)
     np.testing.assert_allclose(image1.array, image3.array, atol=1.e-5)
     check_pickle(final1)
+
+    # Photon shooting an interpolated profile works the same way with the old redshift method
+    # as putting that on the SED.
+    waves = np.linspace(bandpass.blue_limit, bandpass.red_limit, 5)
+    interp_psf = psf.interpolate(waves)
+    legacy = check_dep((interp_psf * bulge_SED).atRedshift, 1.7)
+    expected = interp_psf * bulge_SED.atRedshift(1.7)
+    kwargs = dict(method='phot', n_photons=1000, save_photons=True, nx=64, ny=64, scale=0.2)
+    image1 = legacy.drawImage(bandpass, rng=galsim.BaseDeviate(1234), **kwargs)
+    image2 = expected.drawImage(bandpass, rng=galsim.BaseDeviate(1234), **kwargs)
+    assert image1.photons == image2.photons
 
     # ChromaticSum
     gal1 = gal * bulge_SED + gal.dilate(1.3) * disk_SED

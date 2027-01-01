@@ -33,7 +33,7 @@ inline std::function<F> ptr_fun(const F& f)
 { return std::function<F>(f); }
 
 // A simple Gaussian that works as a functional object
-class Gauss : public std::unary_function<double,double>
+class Gauss
 {
 public :
     Gauss(double sig) : _sig(sig) {}
@@ -46,7 +46,7 @@ private :
 };
 
 // A simple power law
-class Power : public std::unary_function<double,double>
+class Power
 {
 public :
     Power(double expon) : _expon(expon) {}

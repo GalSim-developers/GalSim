@@ -229,6 +229,8 @@ namespace galsim {
         virtual int find(double a) const = 0;
         virtual double lookup(double a) const = 0;
         virtual double interp(double a, int i) const = 0;
+        virtual bool isSpline() const { return false; }
+        virtual bool isStep() const { return false; }
         virtual void interpMany(const double* argvec, double* valvec, int N) const = 0;
         virtual double integrate(double xmin, double max) const = 0;
         virtual double integrateProduct(const Table::TableImpl& g,
@@ -311,20 +313,22 @@ namespace galsim {
             }
             x1 = x2;
             f1 = f2;
-            x2 = _args[++i];
-            f2 = _vals[i];
 
             // Accumulate the main part of the integral
-            while (x2 <= xmax && i<size()) {
+            for (++i; i<size(); ++i) {
+                x2 = _args[i];
+                f2 = _vals[i];
+                xdbg<<"f("<<x2<<") = "<<f2<<std::endl;
+
+                // Last step need special handling below.
+                if (x2 > xmax) break;
+
                 double step = static_cast<const T*>(this)->integ_step(x1,f1,x2,f2,i);
                 xdbg<<"integration step = "<<step<<std::endl;
                 ans += step;
                 xdbg<<"ans = "<<ans<<std::endl;
                 x1 = x2;
                 f1 = f2;
-                x2 = _args[++i];
-                f2 = _vals[i];
-                xdbg<<"f("<<x2<<") = "<<f2<<std::endl;
             }
 
             // Last step also needs special handling.
@@ -341,9 +345,41 @@ namespace galsim {
             return ans;
         }
 
+        // Many of the cases don't need any special handling for first/last steps.
+        // So for those, just use the regular step.  Only override if necessary.
+        double integ_step(double x1, double f1, double x2, double f2, int i) const {
+            return static_cast<const T*>(this)->integ_step(x1,f1,x2,f2,i);
+        }
+        double integ_step_first(double x1, double f1, double x2, double f2, int i) const {
+            return integ_step(x1,f1,x2,f2,i);
+        }
+        double integ_step_last(double x1, double f1, double x2, double f2, int i) const {
+            return integ_step(x1,f1,x2,f2,i);
+        }
+        double integ_step_full(double x1, double f1, double x2, double f2, int i) const {
+            return integ_step(x1,f1,x2,f2,i);
+        }
+    };
+
+
+    template<class T>
+    class TSmooth : public TCRTP<T> {
+    public:
+        using TCRTP<T>::TCRTP;
+        using TCRTP<T>::find;
+        using TCRTP<T>::interp;
+        using TCRTP<T>::getArg;
+
         double integrateProduct(const Table::TableImpl& g, double xmin, double xmax,
                                 double xfact) const override
         {
+            // Put the step function first, changing variables to u = x * xfact.
+            if (g.isStep()) {
+                // Make sure rounding xmax*xfact doesn't take us past the end of the table.
+                double umax = std::min(xmax*xfact, getArg(this->size()-1));
+                return g.integrateProduct(*this, xmin*xfact, umax, 1./xfact) / xfact;
+            }
+
             // Here with two sets of abscissae, we never assume we have a full interval,
             // since most of the time we won't for either f or g.  This will only be a little
             // inefficient when f is spline interpolated and g was a function or happens to have
@@ -354,6 +390,8 @@ namespace galsim {
             double xx1 = x1 * xfact;
             int i = find(xx1);
             int j = g.find(x1);
+
+            const Table::TableImpl* spline = g.isSpline() ? &g : 0;
 
             double f1 = interp(xx1, i);
             double g1 = g.interp(x1, j);
@@ -369,9 +407,10 @@ namespace galsim {
             dbg<<"First x2 = "<<x2<<", f("<<xx2<<") = "<<f2<<", g("<<x2<<") = "<<g2<<std::endl;
 
             double ans = 0.;
-            while (x2 < xmax) {
+            // Rounding can put xx2 at the last knot even when x2 is just below xmax.
+            while (x2 < xmax && xx2 < getArg(this->size()-1)) {
                 double step = static_cast<const T*>(this)->integ_prod_step(
-                    x1,f1,x2,f2,i,xfact,g1,g2);
+                    x1,f1,x2,f2,i,xfact,g1,g2,spline,j);
                 xdbg<<"integration step ("<<x1<<" .. "<<x2<<") = "<<step<<std::endl;
                 ans += step;
                 xdbg<<"ans = "<<ans<<std::endl;
@@ -399,37 +438,74 @@ namespace galsim {
             xx2 = x2 * xfact;
             f2 = interp(xx2, i);
             g2 = g.interp(x2, j);
-            double step = static_cast<const T*>(this)->integ_prod_step(x1,f1,x2,f2,i,xfact,g1,g2);
+            double step = static_cast<const T*>(this)->integ_prod_step(
+                x1,f1,x2,f2,i,xfact,g1,g2,spline,j);
             xdbg<<"integration step ("<<x1<<" .. "<<x2<<") = "<<step<<std::endl;
             ans += step;
             dbg<<"final ans = "<<ans<<std::endl;
             return ans;
         }
 
-        // Many of the cases don't need any special handling for first/last steps.
-        // So for those, just use the regular step.  Only override if necessary.
-        double integ_step(double x1, double f1, double x2, double f2, int i) const {
-            return static_cast<const T*>(this)->integ_step(x1,f1,x2,f2,i);
-        }
-        double integ_step_first(double x1, double f1, double x2, double f2, int i) const {
-            return integ_step(x1,f1,x2,f2,i);
-        }
-        double integ_step_last(double x1, double f1, double x2, double f2, int i) const {
-            return integ_step(x1,f1,x2,f2,i);
-        }
-        double integ_step_full(double x1, double f1, double x2, double f2, int i) const {
-            return integ_step(x1,f1,x2,f2,i);
-        }
-        double integ_prod_step(double x1, double f1, double x2, double f2, int i, double xfact,
-                               double g1, double g2) const {
-            return static_cast<const T*>(this)->integ_prod_step(x1,f1,x2,f2,i,xfact,g1,g2);
+        double lobatto_prod_step(double x1, double f1, double x2, double f2, int i, double xfact,
+                                 double g1, double g2, const Table::TableImpl* spline, int j) const {
+            // Between consecutive knots the product has degree at most six. Five-point
+            // Gauss-Lobatto is exact through degree seven and reuses both endpoint values.
+            // We use this method for linear*spline, spline*linear, and spline*spline.
+            double half = 0.5 * (x2-x1);
+            double mid = x1 + half;
+            const double node = std::sqrt(3./7.);
+            double offset = node * half;
+            double left = mid - offset;
+            double right = mid + offset;
+            double gleft, gmid, gright;
+            if (spline) {
+                gleft = spline->interp(left,j);
+                gmid = spline->interp(mid,j);
+                gright = spline->interp(right,j);
+            } else {
+                // The second factor is represented by its linear interpolant on this interval.
+                gmid = 0.5 * (g1+g2);
+                double delta = 0.5 * node * (g2-g1);
+                gleft = gmid - delta;
+                gright = gmid + delta;
+            }
+            double pleft = interp(left*xfact,i) * gleft;
+            double pmid = interp(mid*xfact,i) * gmid;
+            double pright = interp(right*xfact,i) * gright;
+            return half * ((f1*g1 + f2*g2) / 10. + (32./45.) * pmid + (49./90.) * (pleft+pright));
         }
     };
 
 
-    class TFloor : public TCRTP<TFloor> {
+    template<class T>
+    class TStep : public TCRTP<T> {
     public:
-        using TCRTP<TFloor>::TCRTP;
+        using TCRTP<T>::TCRTP;
+        bool isStep() const override { return true; }
+
+        double integrateProduct(const Table::TableImpl& g, double xmin, double xmax,
+                                double xfact) const override
+        {
+            // On each interval where f is constant, integrate g analytically.
+            double sum = 0.;
+            double left = xmin;
+            for (int i = this->find(xmin*xfact)-1; i < this->size() && left < xmax; ++i) {
+                double right = i == this->size()-1 ? xmax :
+                    std::min(xmax, static_cast<const T*>(this)->stepEnd(i) / xfact);
+                // At the start right can be <= left, which means we haven't gotten to the
+                // integration bounds yet. Skip it until we find the actual start.
+                if (right > left) {
+                    sum += this->getVal(i) * g.integrate(left, right);
+                    left = right;
+                }
+            }
+            return sum;
+        }
+    };
+
+    class TFloor : public TStep<TFloor> {
+    public:
+        using TStep<TFloor>::TStep;
 
         double _interp(double a, int i) const {
             // On entry, it is only guaranteed that _args[i-1] <= a <= _args[i].
@@ -443,16 +519,13 @@ namespace galsim {
         }
         // No special handling needed for first or last.
 
-        double integ_prod_step(double x1, double f1, double x2, double f2, int i, double xfact,
-                               double g1, double g2) const {
-            return 0.5 * f1 * (g1+g2) * (x2-x1);
-        }
+        double stepEnd(int i) const { return _args[i+1]; }
     };
 
 
-    class TCeil : public TCRTP<TCeil> {
+    class TCeil : public TStep<TCeil> {
     public:
-        using TCRTP<TCeil>::TCRTP;
+        using TStep<TCeil>::TStep;
 
         double _interp(double a, int i) const {
             if (a == _args[i-1]) i--;
@@ -463,16 +536,13 @@ namespace galsim {
         }
         // No special handling needed for first or last.
 
-        double integ_prod_step(double x1, double f1, double x2, double f2, int i, double xfact,
-                               double g1, double g2) const {
-            return 0.5 * f2 * (g1+g2) * (x2-x1);
-        }
+        double stepEnd(int i) const { return _args[i]; }
     };
 
 
-    class TNearest : public TCRTP<TNearest> {
+    class TNearest : public TStep<TNearest> {
     public:
-        using TCRTP<TNearest>::TCRTP;
+        using TStep<TNearest>::TStep;
 
         double _interp(double a, int i) const {
             if ((a - _args[i-1]) < (_args[i] - a)) i--;
@@ -512,26 +582,13 @@ namespace galsim {
             }
         }
 
-        double integ_prod_step(double x1, double f1, double x2, double f2, int i, double xfact,
-                               double g1, double g2) const {
-            double x0 = _args[i-1] / xfact;
-            double x3 = _args[i] / xfact;
-            double xm = 0.5 * (x0+x3);
-            if (x2 <= xm) {
-                return 0.5 * f1 * (g1+g2) * (x2-x1);
-            } else if (x1 >= xm) {
-                return 0.5 * f2 * (g1+g2) * (x2-x1);
-            } else {
-                double gm = (g1*(x2-xm) + g2*(xm-x1)) / (x2-x1);
-                return 0.5 * f1 * (g1+gm) * (xm-x1) + 0.5 * f2 * (gm+g2) * (x2-xm);
-            }
-        }
+        double stepEnd(int i) const { return 0.5 * (_args[i] + _args[i+1]); }
     };
 
 
-    class TLinear : public TCRTP<TLinear> {
+    class TLinear : public TSmooth<TLinear> {
     public:
-        using TCRTP<TLinear>::TCRTP;
+        using TSmooth<TLinear>::TSmooth;
 
         double _interp(double a, int i) const {
             double ax = (_args[i] - a) / (_args[i] - _args[i-1]);
@@ -544,16 +601,18 @@ namespace galsim {
         // No special handling needed for first or last.
 
         double integ_prod_step(double x1, double f1, double x2, double f2, int i, double xfact,
-                               double g1, double g2) const {
-            return (1./6.) * (x2-x1) * (f1*(2.*g1 + g2) + f2*(g1 + 2.*g2));
+                               double g1, double g2, const Table::TableImpl* spline, int j) const {
+            if (spline) return lobatto_prod_step(x1,f1,x2,f2,i,xfact,g1,g2,spline,j);
+            else return (1./6.) * (x2-x1) * (f1*(2.*g1 + g2) + f2*(g1 + 2.*g2));
         }
     };
 
 
-    class TSpline : public TCRTP<TSpline> {
+    class TSpline : public TSmooth<TSpline> {
     public:
+        bool isSpline() const override { return true; }
         TSpline(const double* args, const double* vals, int N) :
-            TCRTP<TSpline>::TCRTP(args, vals, N)
+            TSmooth<TSpline>::TSmooth(args, vals, N)
         {
             setupSpline();
         }
@@ -613,17 +672,8 @@ namespace galsim {
         }
 
         double integ_prod_step(double x1, double f1, double x2, double f2, int i, double xfact,
-                               double g1, double g2) const {
-            double h = x2-x1;
-            double h3 = h*h*h;
-            double x0 = _args[i-1] / xfact;
-            double x3 = _args[i] / xfact;
-            double z1 = x1*g2 + x2*g1 + (15*x3 - 8*(x1+x2)) * (g1+g2);
-            double z2 = x1*g1 + x2*g2 + (7*(x1+x2) - 15*x0) * (g1+g2);
-
-            double step = (1./6.) * h * (f1*(2.*g1 + g2) + f2*(g1 + 2.*g2));
-            step -= (1./360.) * (_y2[i-1] * z1 + _y2[i] * z2) * h3 * xfact * xfact / (x3-x0);
-            return step;
+                               double g1, double g2, const Table::TableImpl* spline, int j) const {
+            return lobatto_prod_step(x1,f1,x2,f2,i,xfact,g1,g2,spline,j);
         }
 
     private:
@@ -720,8 +770,7 @@ namespace galsim {
         double integ_step(double x1, double f1, double x2, double f2, int i) const {
             throw std::runtime_error("integration not implemented for gsinterp Tables");
         }
-        double integ_prod_step(double x1, double f1, double x2, double f2, int i, double xfact,
-                               double g1, double g2) const {
+        double integrateProduct(const Table::TableImpl&, double, double, double) const override {
             throw std::runtime_error("integration not implemented for gsinterp Tables");
         }
 

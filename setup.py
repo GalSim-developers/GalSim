@@ -1264,7 +1264,6 @@ class my_run_cpp_test(my_build_ext):
             objects.extend(ext.extra_objects)
 
         libraries = builder.get_libraries(ext)
-        libraries.append('galsim')
         library_dirs = ext.library_dirs
 
         # Use the shared library when building the c++ executables to make sure it works.
