@@ -15,6 +15,7 @@ Dependency Changes
 API Changes
 -----------
 
+- Made OpticalPSF a subclass of PhaseScreenPSF.
 
 
 Config Updates
@@ -28,6 +29,8 @@ New Features
 - Added warnings when the automatic n_photons calculation for photon shooting is potentially
   problematic, either because positive and negative fluxes cancel or because the resulting
   photon array would require a very large amount of memory. (#1352)
+- Added `PhaseScreenPSF.buildComplexPupil` and `PhaseScreenPSF.calculateFocalField` hooks.
+  These, and other `PhaseScreenPSF` methods, are available for `OpticalPSF` now too.
 
 
 Performance Improvements

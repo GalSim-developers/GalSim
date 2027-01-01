@@ -1290,7 +1290,6 @@ class PhaseScreenPSF(GSObject):
             scale_unit = AngleUnit.from_name(scale_unit)
         self.scale_unit = scale_unit
         self._gsparams = GSParams.check(gsparams)
-        self.scale = aper._sky_scale(self.lam, self.scale_unit)
 
         self._force_stepk = _force_stepk
         self._force_maxk = _force_maxk
@@ -1314,7 +1313,15 @@ class PhaseScreenPSF(GSObject):
         self._finalized = False
 
     @lazy_property
-    def _real_ii(self):
+    def scale(self):
+        """The angular scale of the sampled PSF in ``scale_unit``.
+        """
+        return self.aper._sky_scale(self.lam, self.scale_unit)
+
+    @lazy_property
+    def _ii(self):
+        if not self._finalized:
+            self._prepareDraw()
         ii = InterpolatedImage(
                 self._img, x_interpolant=self.interpolant,
                 _force_stepk=self._force_stepk, _force_maxk=self._force_maxk,
@@ -1332,34 +1339,9 @@ class PhaseScreenPSF(GSObject):
                     "Increasing pad_factor is recommended."%(observed_stepk, specified_stepk))
         return ii
 
-    @lazy_property
-    def _dummy_ii(self):
-        # If we need self._ii before we've done _prepareDraw, then build a placeholder that has
-        # roughly the right properties. All we really need is for the stepk and maxk to be
-        # correct, so use the force_ options to set them how we want.
-        if self._force_stepk > 0.:
-            stepk = self._force_stepk
-        else:
-            stepk = self._screen_list._getStepK(lam=self.lam, diam=self.aper.diam,
-                                                obscuration=self.aper.obscuration,
-                                                gsparams=self._gsparams)
-        if self._force_maxk > 0.:
-            maxk = self._force_maxk
-        else:
-            maxk = self.aper._getMaxK(self.lam, self.scale_unit)
-        image = _Image(np.array([[self._flux]], dtype=float),
-                       _BoundsI(1, 1, 1, 1), PixelScale(1.))
-        interpolant = 'delta'  # Use delta so it doesn't contribute to stepk
-        return InterpolatedImage(
-                image, pad_factor=1.0, x_interpolant=interpolant,
-                _force_stepk=stepk, _force_maxk=maxk)
-
     @property
-    def _ii(self):
-        if self._finalized:
-            return self._real_ii
-        else:
-            return self._dummy_ii
+    def _estimate_stepk_maxk(self):
+        return not self._finalized
 
     @property
     def kcrit(self):
@@ -1421,16 +1403,15 @@ class PhaseScreenPSF(GSObject):
         gsparams = GSParams.check(gsparams, self.gsparams, **kwargs)
         aper = self.aper.withGSParams(gsparams)
         ret = self.__class__.__new__(self.__class__)
-        ret.__dict__.update(self.__dict__)
+        d = self.__getstate__()
         # Make sure we generate fresh versions of any attrs that depend on gsparams
-        for attr in ['second_kick', '_real_ii', '_dummy_ii']:
-            ret.__dict__.pop(attr, None)
-        ret._gsparams = gsparams
-        ret.aper = aper
+        d.pop('scale', None)
+        d['_gsparams'] = gsparams
+        d['aper'] = aper
         # Make sure we mark that we need to recalculate any previously finalized InterpolatedImage
-        ret._finalized = False
-        ret._screen_list._delayCalculation(ret)
-        ret._img = None
+        d['_finalized'] = False
+        d['_img'] = None
+        ret.__setstate__(d)
         return ret
 
     def __str__(self):
@@ -1474,24 +1455,54 @@ class PhaseScreenPSF(GSObject):
         # Trigger delayed computation of all pending PSFs.
         self._screen_list._prepareDraw()
 
-    def _step(self):
-        """Compute the current instantaneous PSF and add it to the developing integrated PSF."""
+    def buildComplexPupil(self):
+        """Return the instantaneous complex pupil field at this PSF's field angle.
+
+        For time-dependent screens, this uses each screen's current internal time, as in
+        `PhaseScreenList.wavefront` with t=None. The field has unit amplitude where
+        the aperture is illuminated and zero elsewhere.
+
+        Returns:
+            A complex128 NumPy array of shape ``(self.aper.npix, self.aper.npix)``.
+        """
         u = self.aper.u_illuminated
         v = self.aper.v_illuminated
         # This is where I need to make sure the screens are instantiated for FFT.
         self._screen_list.instantiate(check='FFT')
         wf = self._screen_list._wavefront(u, v, None, self.theta)
-        expwf = np.exp((2j*np.pi/self.lam) * wf)
-        expwf_grid = np.zeros_like(self.aper.illuminated, dtype=np.complex128)
-        expwf_grid[self.aper.illuminated] = expwf
+        pupil = np.zeros_like(self.aper.illuminated, dtype=np.complex128)
+        pupil[self.aper.illuminated] = np.exp((2j*np.pi/self.lam) * wf)
+        return pupil
+
+    def calculateFocalField(self, pupil):
+        """Propagate a pupil field to the focal plane using this PSF's FFT convention.
+
+        For example, to construct a normalized instantaneous intensity image::
+
+            amplitude = psf.calculateFocalField(psf.buildComplexPupil())
+            power = np.abs(amplitude)**2
+            image = galsim.Image(power * (psf.flux / power.sum()), scale=psf.scale)
+
+        Parameters:
+            pupil:  A complex NumPy array on the grid of `buildComplexPupil`.
+
+        Returns:
+            A complex128 NumPy array of focal amplitudes.
+        """
+        if pupil.shape != self.aper.illuminated.shape:
+            raise GalSimValueError("Expected an array on the aperture grid.", pupil.shape)
         # Note fft is '-' and ifft is '+' below
         if self._fft_sign == '+':
-            ftexpwf = fft.ifft2(expwf_grid, shift_in=True, shift_out=True)
+            return fft.ifft2(pupil, shift_in=True, shift_out=True)
         else:
-            ftexpwf = fft.fft2(expwf_grid, shift_in=True, shift_out=True)
+            return fft.fft2(pupil, shift_in=True, shift_out=True)
+
+    def _step(self):
+        """Compute the current instantaneous PSF and add it to the developing integrated PSF."""
+        amplitude = self.calculateFocalField(self.buildComplexPupil())
         if self._img is None:
             self._img = np.zeros(self.aper.illuminated.shape, dtype=np.float64)
-        self._img += np.abs(ftexpwf)**2
+        self._img += np.abs(amplitude)**2
         self._bar.update()
 
     def _finalize(self):
@@ -1506,8 +1517,7 @@ class PhaseScreenPSF(GSObject):
         d = self.__dict__.copy()
         # The SBProfile is picklable, but it is pretty inefficient, due to the large images being
         # written as a string.  Better to pickle the image and remake the InterpolatedImage.
-        d.pop('_dummy_ii',None)
-        d.pop('_real_ii',None)
+        d.pop('_ii',None)
         d.pop('second_kick',None)
         return d
 
@@ -1518,15 +1528,26 @@ class PhaseScreenPSF(GSObject):
 
     @property
     def _maxk(self):
-        return self._ii.maxk
+        if self._force_maxk > 0.:
+            return self._force_maxk
+        elif self._estimate_stepk_maxk:
+            return self.aper._getMaxK(self.lam, self.scale_unit)
+        else:
+            return self._ii.maxk
 
     @property
     def _stepk(self):
-        return self._ii.stepk
+        if self._force_stepk > 0.:
+            return self._force_stepk
+        elif self._estimate_stepk_maxk:
+            return self._screen_list._getStepK(lam=self.lam, diam=self.aper.diam,
+                                               obscuration=self.aper.obscuration,
+                                               gsparams=self._gsparams)
+        else:
+            return self._ii.stepk
 
     @property
     def _centroid(self):
-        self._prepareDraw()
         return self._ii.centroid
 
     @property
@@ -1555,14 +1576,22 @@ class PhaseScreenPSF(GSObject):
 
     @property
     def _max_sb(self):
-        return self._ii.max_sb
+        if self._geometric_shooting and not self._finalized:
+            # Avoid instantiating the screens for FFT drawing when setting the photon count.
+            # This doesn't need to be super accurate. Just return a conservative over-estimate
+            # of the actual max surface brightness.
+            # With M illuminated pupil pixels on an N by N grid, the maximum focal-plane
+            # complex amplitude is M, when all contributions are in phase, which is squared to
+            # get at most M^2 in one pixel. By Parseval's theorem, the total intensity is M N^2
+            # (for an unnormalized FFT). Thus the peak fraction of the flux is at most M/N^2.
+            return abs(self.flux) * np.mean(self.aper.illuminated) / self.scale**2
+        else:
+            return self._ii.max_sb
 
     def _xValue(self, pos):
-        self._prepareDraw()
         return self._ii._xValue(pos)
 
     def _kValue(self, kpos):
-        self._prepareDraw()
         return self._ii._kValue(kpos)
 
     def _drawReal(self, image, jac=None, offset=(0.,0.), flux_scaling=1.):
@@ -1570,7 +1599,6 @@ class PhaseScreenPSF(GSObject):
 
     def _shoot(self, photons, rng):
         if not self._geometric_shooting:
-            self._prepareDraw()
             return self._ii._shoot(photons, rng)
 
         if not photons.hasAllocatedPupil():
@@ -1625,7 +1653,7 @@ class PhaseScreenPSF(GSObject):
                                   scale_unit=self.scale_unit, gsparams=self.gsparams)
 
 
-class OpticalPSF(GSObject):
+class OpticalPSF(PhaseScreenPSF):
     """A class describing aberrated PSFs due to telescope optics.  Its underlying implementation
     uses an InterpolatedImage to characterize the profile.
 
@@ -1839,13 +1867,6 @@ class OpticalPSF(GSObject):
         "fft_sign": str}
     _single_params = [{"lam_over_diam": float, "lam": (float, u.Quantity)}]
 
-    _has_hard_edges = False
-    _is_axisymmetric = False
-    _is_analytic_x = True
-    _is_analytic_k = True
-
-    _default_iipf = 1.5  # The default ii_pad_factor, since we need to check it for the repr
-
     def __init__(self, lam_over_diam=None, lam=None, diam=None, tip=0., tilt=0., defocus=0.,
                  astig1=0., astig2=0., coma1=0., coma2=0., trefoil1=0., trefoil2=0., spher=0.,
                  aberrations=None, annular_zernike=False,
@@ -1918,40 +1939,23 @@ class OpticalPSF(GSObject):
         else:
             self.obscuration = aper.obscuration
 
-        # Save for pickling
-        self._lam = float(lam)
-        self._flux = float(flux)
-        self._interpolant = interpolant
-        self._scale_unit = scale_unit
-        self._gsparams = GSParams.check(gsparams)
-        self._suppress_warning = suppress_warning
-        self._geometric_shooting = geometric_shooting
-        self._aper = aper
-        self._force_stepk = _force_stepk
-        self._force_maxk = _force_maxk
-        self._ii_pad_factor = ii_pad_factor if ii_pad_factor is not None else self._default_iipf
-        self._fft_sign = fft_sign
+        super().__init__(self._screen, lam=lam, flux=flux, aper=aper, interpolant=interpolant,
+                         scale_unit=scale_unit, fft_sign=fft_sign,
+                         gsparams=GSParams.check(gsparams),
+                         suppress_warning=suppress_warning, geometric_shooting=geometric_shooting,
+                         _force_stepk=_force_stepk, _force_maxk=_force_maxk,
+                         ii_pad_factor=ii_pad_factor)
 
-    @lazy_property
-    def _psf(self):
-        psf = PhaseScreenPSF(PhaseScreenList(self._screen), lam=self._lam, flux=self._flux,
-                             aper=self._aper, interpolant=self._interpolant,
-                             scale_unit=self._scale_unit, fft_sign=self._fft_sign,
-                             gsparams=self._gsparams,
-                             suppress_warning=self._suppress_warning,
-                             geometric_shooting=self._geometric_shooting,
-                             _force_stepk=self._force_stepk, _force_maxk=self._force_maxk,
-                             ii_pad_factor=self._ii_pad_factor)
-        psf._prepareDraw()  # No need to delay an OpticalPSF.
-        return psf
+    # OpticalPSF always uses the actual PSF even for stepk and maxk before a draw.
+    _estimate_stepk_maxk = False
 
     def __str__(self):
         screen = self._screen
-        s = "galsim.OpticalPSF(lam=%s, diam=%s" % (screen.lam_0, self._aper.diam)
+        s = "galsim.OpticalPSF(lam=%s, diam=%s" % (screen.lam_0, self.aper.diam)
         if any(screen.aberrations):
             s += ", aberrations=[" + ",".join(str(ab) for ab in screen.aberrations) + "]"
-        if self._aper._pupil_plane_im is None:
-            s += self._aper._geometry_str()
+        if self.aper._pupil_plane_im is None:
+            s += self.aper._geometry_str()
         if screen.annular_zernike:
             s += ", annular_zernike=True"
             s += ", obscuration=%r"%self.obscuration
@@ -1962,17 +1966,17 @@ class OpticalPSF(GSObject):
 
     def __repr__(self):
         screen = self._screen
-        s = "galsim.OpticalPSF(lam=%r, diam=%r" % (self._lam, self._aper.diam)
-        s += ", aper=%r"%self._aper
+        s = "galsim.OpticalPSF(lam=%r, diam=%r" % (self.lam, self.aper.diam)
+        s += ", aper=%r"%self.aper
         if any(screen.aberrations):
             s += ", aberrations=[" + ",".join(repr(ab) for ab in screen.aberrations) + "]"
         if screen.annular_zernike:
             s += ", annular_zernike=True"
             s += ", obscuration=%r"%self.obscuration
-        if self._interpolant != None:
-            s += ", interpolant=%r"%self._interpolant
-        if self._scale_unit != arcsec:
-            s += ", scale_unit=%r"%self._scale_unit
+        if self.interpolant != None:
+            s += ", interpolant=%r"%self.interpolant
+        if self.scale_unit != arcsec:
+            s += ", scale_unit=%r"%self.scale_unit
         if self._fft_sign != '+':
             s += ", fft_sign='-'"
         if self._gsparams != GSParams():
@@ -1991,12 +1995,12 @@ class OpticalPSF(GSObject):
     def __eq__(self, other):
         return (self is other or
                 (isinstance(other, OpticalPSF) and
-                 self._lam == other._lam and
-                 self._aper == other._aper and
+                 self.lam == other.lam and
+                 self.aper == other.aper and
                  self._screen == other._screen and
                  self._flux == other._flux and
-                 self._interpolant == other._interpolant and
-                 self._scale_unit == other._scale_unit and
+                 self.interpolant == other.interpolant and
+                 self.scale_unit == other.scale_unit and
                  self._force_stepk == other._force_stepk and
                  self._force_maxk == other._force_maxk and
                  self._ii_pad_factor == other._ii_pad_factor and
@@ -2004,72 +2008,24 @@ class OpticalPSF(GSObject):
                  self._gsparams == other._gsparams))
 
     def __hash__(self):
-        return hash(("galsim.OpticalPSF", self._lam, self._aper, self._screen,
-                     self._flux, self._interpolant, self._scale_unit, self._force_stepk,
+        return hash(("galsim.OpticalPSF", self.lam, self.aper, self._screen,
+                     self._flux, self.interpolant, self.scale_unit, self._force_stepk,
                      self._force_maxk, self._ii_pad_factor, self._fft_sign, self._gsparams))
 
     def __getstate__(self):
-        # The SBProfile is picklable, but it is pretty inefficient, due to the large images being
-        # written as a string.  Better to pickle the psf and remake the PhaseScreenPSF.
-        d = self.__dict__.copy()
-        d.pop('_psf', None)
+        # Rebuild the sampled PSF on demand instead of pickling the full image.
+        d = super().__getstate__()
+        # Share the optical screen without scheduling a draw of the original PSF.
+        d['_screen_list'] = PhaseScreenList(self._screen)
+        d['_img'] = None
+        d['_finalized'] = False
         return d
-
-    def __setstate__(self, d):
-        self.__dict__ = d
-
-    @property
-    def _maxk(self):
-        return self._psf.maxk
-
-    @property
-    def _stepk(self):
-        return self._psf.stepk
-
-    @property
-    def _centroid(self):
-        return self._psf.centroid
-
-    @property
-    def _positive_flux(self):
-        return self._psf.positive_flux
-
-    @property
-    def _negative_flux(self):
-        return self._psf.negative_flux
-
-    @property
-    def _flux_per_photon(self):
-        return self._psf._flux_per_photon
-
-    @property
-    def _max_sb(self):
-        return self._psf.max_sb
-
-    @property
-    def fft_sign(self):
-        return self._fft_sign
-
-    def _xValue(self, pos):
-        return self._psf._xValue(pos)
-
-    def _kValue(self, kpos):
-        return self._psf._kValue(kpos)
-
-    def _drawReal(self, image, jac=None, offset=(0.,0.), flux_scaling=1.):
-        self._psf._drawReal(image, jac, offset, flux_scaling)
-
-    def _shoot(self, photons, rng):
-        self._psf._shoot(photons, rng)
-
-    def _drawKImage(self, image, jac=None):
-        self._psf._drawKImage(image, jac)
 
     @doc_inherit
     def withFlux(self, flux):
         screen = self._screen
         return OpticalPSF(
-                lam=self._lam, diam=self._aper.diam, aper=self._aper,
+                lam=self.lam, diam=self.aper.diam, aper=self.aper,
                 aberrations=screen.aberrations, annular_zernike=screen.annular_zernike,
                 flux=flux, _force_stepk=self._force_stepk, _force_maxk=self._force_maxk,
                 ii_pad_factor=self._ii_pad_factor, fft_sign=self._fft_sign,
