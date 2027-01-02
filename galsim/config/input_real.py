@@ -61,6 +61,11 @@ def _BuildRealGalaxy(config, base, ignore, gsparams, logger, param_name='RealGal
             raise GalSimConfigError(
                 "index=%s has gone past the number of entries in the RealGalaxyCatalog"%index)
 
+    if 'Original' in param_name and 'x_interpolant' not in kwargs:
+        # The default sinc interpolant would make this not shootable.
+        # Default to Lanczos 15 instead when we are making the original.
+        kwargs['x_interpolant'] = 'lanczos15'
+
     kwargs['real_galaxy_catalog'] = real_cat
     logger.debug('obj %d: %s kwargs = %s',base.get('obj_num',0),param_name,kwargs)
 

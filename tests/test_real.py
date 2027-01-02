@@ -177,6 +177,9 @@ def test_real_galaxy_ideal():
     assert_raises(ValueError, galsim.RealGalaxy, rgc, index=ind_fake, random=True)
     assert_raises(ValueError, galsim.RealGalaxy, rgc, id=0, random=True)
 
+    assert_raises(galsim.GalSimRangeError, galsim.RealGalaxy, rgc, index=ind_fake, pad_factor=0.)
+    assert_raises(galsim.GalSimRangeError, galsim.RealGalaxy, rgc, index=ind_fake, pad_factor=-1.)
+
     # Different RNGs give different random galaxies.
     rg_3 = galsim.RealGalaxy(rgc, random=True, rng=galsim.BaseDeviate(12345))
     rg_4 = galsim.RealGalaxy(rgc, random=True, rng=galsim.BaseDeviate(67890))
@@ -566,6 +569,17 @@ def test_crg_roundtrip_larger_target_psf():
             xis=[galsim.UncorrelatedNoise(1e-16)]*2,
             SEDs=[bulge_SED, disk_SED, disk_SED])
 
+    # Reject nonpositive padding before computing the Fourier grid.
+    for pad_factor in (0., -1.):
+        with assert_raises(galsim.GalSimRangeError):
+            galsim.ChromaticRealGalaxy.makeFromImages(
+                images=[f606w_image, f814w_image],
+                bands=[f606w, f814w],
+                PSFs=[f606w_PSF, f814w_PSF],
+                xis=[galsim.UncorrelatedNoise(1e-16)]*2,
+                SEDs=[bulge_SED, disk_SED],
+                pad_factor=pad_factor)
+
 
 @timer
 def test_ne(run_slow):
@@ -593,11 +607,12 @@ def test_ne(run_slow):
             crg1,
             crg1.shear(g1=0.1,g2=0.3),
             crg2,
+            galsim.ChromaticRealGalaxy([f606w_cat, f814w_cat], index=0, x_interpolant='Linear'),
             galsim.ChromaticRealGalaxy([f606w_cat, f814w_cat], index=0, k_interpolant='Linear'),
             covspec1,
             covspec2]
     check_all_diff(objs)
-    for obj in objs[:-5]:
+    for obj in objs[:-6]:
         check_pickle(obj)
 
     # CovarianceSpectrum and ChromaticRealGalaxy are both reprable, but their reprs are rather

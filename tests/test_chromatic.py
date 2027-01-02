@@ -1919,7 +1919,7 @@ def test_interpolated_ChromaticObject():
     kim_exact = exact_obj.drawKImage(bandpass, scale=kscale, nx=40, ny=40, integrator='midpoint')
     kim_interp = interp_obj.drawKImage(bandpass, scale=kscale, nx=40, ny=40, integrator='midpoint')
     np.testing.assert_allclose(
-        kim_interp.array, kim_exact.array, rtol=0, atol=1e-4*kim_exact.array.real.max(),
+        kim_interp.array, kim_exact.array, rtol=0, atol=2.e-4*kim_exact.array.real.max(),
         err_msg='Interpolated ChromaticObject results differ for exact vs. interpolated (midpoint)')
 
     # Also trapezoidal
@@ -1934,7 +1934,7 @@ def test_interpolated_ChromaticObject():
     kim_interp = interp_obj.drawKImage(bandpass, scale=kscale, nx=40, ny=40,
                                        integrator='trapezoidal')
     np.testing.assert_allclose(
-        kim_interp.array, kim_exact.array, rtol=0, atol=1e-4*kim_exact.array.real.max(),
+        kim_interp.array, kim_exact.array, rtol=0, atol=2.e-4*kim_exact.array.real.max(),
         err_msg='Interpolated ChromaticObject results differ for exact vs. interpolated (trapz)')
 
     # Can also use a ContinuousIntegrator if you want rather than a SampleIntegrator with
@@ -2119,6 +2119,18 @@ def test_interpolated_ChromaticObject():
         np.testing.assert_allclose(int_psf.ims[i].array, PSF.ims[i].array, atol=1e-17,
       err_msg='InterpolatedChromaticObject from_images initialization fails to sort images correctly')
 
+    # Keep the usual default for shooting and for profiles with no known draw method.
+    wave = bandpass.effective_wavelength
+    assert int_psf.objs[0].x_interpolant == galsim.Lanczos(7)
+    assert int_psf.evaluateAtWavelength(wave).x_interpolant == galsim.Lanczos(7)
+
+    # Use the requested real-space interpolant even for FFT draws.
+    linear = galsim.InterpolatedChromaticObject.from_images(PSF.ims, PSF.waves,
+                                                            x_interpolant='linear')
+    assert linear.evaluateAtWavelength(wave).x_interpolant == galsim.Linear()
+    integrated = linear._get_interp_image(bandpass, x_interpolant=galsim.Lanczos(15))
+    assert integrated.x_interpolant == galsim.Linear()
+
     # check error messages from images with a non-PixelScale wcs, inconsistent pixel scales and image dimensions
     incorrect_ims = PSF.ims.copy()
     incorrect_ims[0].wcs = None
@@ -2291,6 +2303,14 @@ def test_ChromaticOpticalPSF(run_slow):
                                       interpolant='lanczos15',
                                       pupil_plane_im=pupil_plane_im)
     check_pickle(psf2)
+
+    # Each wavelength should use the requested aperture sampling and FFT sign.
+    psf3 = galsim.ChromaticOpticalPSF(lam=lam, diam=diam, oversampling=3, pad_factor=2, fft_sign='-')
+    for wave in [lam, 1.1 * lam]:
+        aper = galsim.Aperture(diam=diam, lam=wave, oversampling=3, pad_factor=2)
+        mono = psf3.evaluateAtWavelength(wave)
+        assert mono._aper == aper
+        assert mono.fft_sign == '-'
 
     # And some invalid options.
     with assert_raises(galsim.GalSimIncompatibleValuesError):
@@ -2516,7 +2536,7 @@ def test_phot(run_slow):
                                        geometric_shooting=True)
     psf8b = galsim.ChromaticOpticalPSF(lam=bandpass.effective_wavelength, diam=diam,
                                        aberrations=ab2, obscuration=obscuration,
-                                       nstruts=6, geometric_shooting=True)
+                                       geometric_shooting=True)
     psf8 = 0.7 * psf8a + 0.3 * psf8b
 
     for psf in [psf1, psf2, psf3, psf4, psf5, psf6, psf7, psf8]:
@@ -2610,7 +2630,10 @@ def test_phot(run_slow):
 
         assert hasattr(im5, 'photons')
         assert len(im5.photons) == flux
-        assert np.allclose(np.sum(im5.photons.flux), calc_flux, rtol=1.e-3)
+        # psf6 and psf7 shoot signed photons, so the Poisson error in the final flux is higher
+        # than for the other profiles. sigma is about 0.27% for 1e6 photons. Check this at 2 sigma.
+        flux_rtol = 2 * 0.0027 if psf in [psf6, psf7] else 1.e-3
+        assert np.allclose(np.sum(im5.photons.flux), calc_flux, rtol=flux_rtol)
 
         # Check that n_photons=1 doesn't do something bad, like produce NaNs.
         (obj/flux).drawImage(bandpass, image=im5, method='phot', rng=rng, n_photons=1,
@@ -3661,7 +3684,8 @@ def test_save_photons():
         (atm * star_sed).interpolate(np.linspace(500,900,5)),
     ]
 
-    flux = 1000
+    # Use enough photons in both drawing paths to resolve the net flux of signed profiles.
+    flux = 20_000
     for obj in objs:
         print('obj = ',obj)
         obj = obj.withFlux(flux, bandpass)

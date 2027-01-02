@@ -69,7 +69,7 @@ class Aperture:
     The pupil plane array physical size is by default set to twice the pupil diameter producing a
     Nyquist sampled PSF image.  While this would always be sufficient if using sinc interpolation
     over the PSF image for subsequent operations, GalSim by default uses the much faster (though
-    approximate) quintic interpolant, which means that in some cases -- in particular, for
+    approximate) Lanczos(7) interpolant, which means that in some cases -- in particular, for
     significantly aberrated optical PSFs without atmospheric aberrations -- it may be useful to
     further increase the size of the pupil plane array, thereby increasing the sampling rate of the
     resulting PSF image.  This can be done by increasing the ``oversampling`` keyword.
@@ -253,7 +253,7 @@ class Aperture:
         # independent of wavelength, struts, obscurations, GSparams, and so on!).  This corresponds
         # to oversampling=1.0.  In fact, if we were willing to always use sinc interpolation, there
         # would never be any reason to go beyond this.  In practice, we usually use a faster, but
-        # less accurate, quintic interpolant, which means we can benefit from improved sampling
+        # less accurate, Lanczos(7) interpolant, which means we can benefit from improved sampling
         # (oversampling > 1.0) in some cases, especially when we're *not* modeling an atmosphere
         # which would otherwise tend to damp contributions at large k.
         return 2 * self.diam * self._oversampling
@@ -980,7 +980,7 @@ class PhaseScreenList:
             interpolant:        Either an Interpolant instance or a string indicating which
                                 interpolant should be used.  Options are 'nearest', 'sinc',
                                 'linear', 'cubic', 'quintic', or 'lanczosN' where N should be the
-                                integer order to use. [default: galsim.Quintic()]
+                                integer order to use. [default: galsim.Lanczos(7)]
             scale_unit:         Units to use for the sky coordinates of the output profile.
                                 [default: galsim.arcsec]
             ii_pad_factor:      Zero-padding factor by which to extend the image of the PSF when
@@ -1169,7 +1169,7 @@ class PhaseScreenPSF(GSObject):
         interpolant:        Either an Interpolant instance or a string indicating which
                             interpolant should be used.  Options are 'nearest', 'sinc', 'linear',
                             'cubic', 'quintic', or 'lanczosN' where N should be the integer order
-                            to use.  [default: galsim.Quintic()]
+                            to use.  [default: galsim.Lanczos(7)]
         scale_unit:         Units to use for the sky coordinates of the output profile.
                             [default: galsim.arcsec]
         ii_pad_factor:      Zero-padding factor by which to extend the image of the PSF when
@@ -1323,7 +1323,12 @@ class PhaseScreenPSF(GSObject):
 
         if not self._suppress_warning:
             specified_stepk = 2*np.pi/(self._img.array.shape[0]*self.scale)
-            observed_stepk = ii.stepk
+            if ii._flux_radius is not None:
+                # Check whether the sampled PSF fits in the wavefront FFT field of view.
+                # The interpolant's support only affects subsequent draws of this image.
+                observed_stepk = np.pi/(ii._flux_radius*self.scale)
+            else:
+                observed_stepk = ii.stepk
 
             if observed_stepk < specified_stepk:
                 galsim_warn(
@@ -1752,7 +1757,7 @@ class OpticalPSF(GSObject):
         interpolant:        Either an Interpolant instance or a string indicating which interpolant
                             should be used.  Options are 'nearest', 'sinc', 'linear', 'cubic',
                             'quintic', or 'lanczosN' where N should be the integer order to use.
-                            [default: galsim.Quintic()]
+                            [default: galsim.Lanczos(7)]
         oversampling:       Optional oversampling factor for the InterpolatedImage. Setting
                             ``oversampling < 1`` will produce aliasing in the PSF (not good).
                             Usually ``oversampling`` should be somewhat larger than 1.  1.5 is

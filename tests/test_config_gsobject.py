@@ -1024,8 +1024,11 @@ def test_realgalaxy():
 
     config['obj_num'] = 5
     gal6a = galsim.config.BuildGSObject(config, 'gal6')[0]
-    gal6b = galsim.RealGalaxy(real_cat, index=5).original_gal
+    gal6b = galsim.RealGalaxy(real_cat, index=5, x_interpolant=galsim.Lanczos(15)).original_gal
     gsobject_compare(gal6a, gal6b, conv=conv)
+    # RealGalaxyOriginal is photon shootable. Others with deconvolutions are not.
+    assert len(gal6a.shoot(100)) == 100
+    assert_raises(NotImplementedError, gal1a.shoot, 100)
 
     config['obj_num'] = 6
     # Since we are comparing the random functionality, we need to reset the RNG.

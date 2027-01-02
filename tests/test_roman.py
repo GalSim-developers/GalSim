@@ -1050,8 +1050,8 @@ def test_roman_psf_wcs():
     expected = psf.transform(*Q.ravel())
 
     # Drawing onto the detector applies the distortion in the WCS.
-    im_wcs = sky_psf.drawImage(bounds=im_scale.bounds, wcs=wcs, center=image_pos)
-    im_expected = expected.drawImage(bounds=im_scale.bounds, wcs=wcs, center=image_pos)
+    im_wcs = sky_psf.drawImage(bounds=im_scale.bounds, wcs=wcs, center=image_pos, dtype=float)
+    im_expected = expected.drawImage(bounds=im_scale.bounds, wcs=wcs, center=image_pos, dtype=float)
     np.testing.assert_allclose(im_wcs.array, im_expected.array)
     assert not np.allclose(im_wcs.array, im_scale.array)
 

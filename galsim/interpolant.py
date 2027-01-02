@@ -673,12 +673,12 @@ def convert_interpolant(interpolant):
     """Convert a given interpolant to an `Interpolant` if it is given as a string.
 
     Parameter:
-        interpolant:    Either an `Interpolant` or a string to convert.
+        interpolant:    An `Interpolant`, a string to convert, or None.
 
     Returns:
-        an `Interpolant`
+        An `Interpolant`, or None if the input is None.
     """
-    if isinstance(interpolant, Interpolant):
+    if interpolant is None or isinstance(interpolant, Interpolant):
         return interpolant
     else:
         # Will raise an appropriate exception if this is invalid.

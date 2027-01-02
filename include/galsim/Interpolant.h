@@ -501,16 +501,17 @@ namespace galsim {
         bool _conserve_dc; // Set to insure conservation of constant (sky) flux
         double _uMax;  // truncation point for Fourier transform
         std::vector<double> _K; // coefficients for flux correction in xval
-        std::vector<double> _C; // coefficients for flux correction in uval
         shared_ptr<TableBuilder> _xtab; // Table for x values
         shared_ptr<TableBuilder> _utab; // Table for Fourier transform
 
+        void buildDCPolynomial();
         double xCalc(double x) const;
-        double uCalc(double u) const;
+        double uCalc(double u, const std::vector<double>& C) const;
         double uCalcRaw(double u) const; // uCalc without any flux conservation.
 
         // Store the tables in a map, so repeat constructions are quick.
         typedef std::pair<int,std::pair<bool,double> > KeyType;
+        static std::map<int,std::vector<double> > _cache_dc;
         static std::map<KeyType,shared_ptr<TableBuilder> > _cache_xtab;
         static std::map<KeyType,shared_ptr<TableBuilder> > _cache_utab;
         static std::map<KeyType,double> _cache_umax;
