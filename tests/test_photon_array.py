@@ -524,23 +524,39 @@ def test_photon_angles():
                                      "Inclination angles outside possible range")
 
     # Compare these slopes with the expected distributions (uniform in azimuth
-    # over all azimiths and uniform in sin(inclination) over the range of
-    # allowed inclinations
+    # over all azimiths and uniform in cos(inclination) over the range of
+    # allowed inclinations, which corresponds to a uniform distribution in solid angle)
     # Only test this for the last one, so we make sure we have a deterministic result.
     # (The above tests should be reliable even for the default rng.)
     phi_histo, phi_bins = np.histogram(phi, bins=100)
-    sintheta_histo, sintheta_bins = np.histogram(sintheta, bins=100)
+    costheta = np.cos(np.arctan(tantheta))
+    costheta_histo, costheta_bins = np.histogram(costheta, bins=100)
     phi_ref = float(np.sum(phi_histo))/phi_histo.size
-    sintheta_ref = float(np.sum(sintheta_histo))/sintheta_histo.size
+    costheta_ref = float(np.sum(costheta_histo))/costheta_histo.size
 
     chisqr_phi = np.sum(np.square(phi_histo - phi_ref)/phi_ref) / phi_histo.size
-    chisqr_sintheta = np.sum(np.square(sintheta_histo - sintheta_ref) /
-                             sintheta_ref) / sintheta_histo.size
+    chisqr_costheta = np.sum(np.square(costheta_histo - costheta_ref) /
+                             costheta_ref) / costheta_histo.size
 
     print('chisqr_phi = ',chisqr_phi)
-    print('chisqr_sintheta = ',chisqr_sintheta)
+    print('chisqr_costheta = ',chisqr_costheta)
     assert 0.9 < chisqr_phi < 1.1, "Distribution in azimuth is not nearly uniform"
-    assert 0.9 < chisqr_sintheta < 1.1, "Distribution in sin(inclination) is not nearly uniform"
+    assert 0.9 < chisqr_costheta < 1.1, "Distribution in cos(inclination) is not nearly uniform"
+
+    # Split the pupil into two parts with the same area (solid angle).  The number of photons
+    # in each part should match to within the expected Poisson variation.
+    for fratio, obscuration in [ (1.2, 0.), (1.2, 0.2), (1.234, 0.606) ]:
+        assigner = galsim.FRatioAngles(fratio, obscuration)
+        assigner.applyTo(photon_array, rng=galsim.BaseDeviate(12345))
+        theta = np.arctan(np.hypot(photon_array.dxdz, photon_array.dydz))
+        cos_inner = np.cos(np.arctan(0.5 * obscuration / fratio))
+        cos_outer = np.cos(np.arctan(0.5 / fratio))
+        half_angle = np.arccos(0.5 * (cos_inner + cos_outer))
+        n_inside = np.sum(theta < half_angle)
+        n_outside = np.sum(theta >= half_angle)
+        print('n_inside, n_outside = ',n_inside,n_outside)
+        # The difference of two Poisson counts has variance n_inside + n_outside.
+        assert abs(n_inside - n_outside) < 3 * np.sqrt(n_inside + n_outside)
 
     # Try some invalid inputs
     assert_raises(ValueError, galsim.FRatioAngles, fratio=-0.3)
