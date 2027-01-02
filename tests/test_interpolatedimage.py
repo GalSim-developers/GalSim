@@ -1349,7 +1349,7 @@ def test_conserve_dc():
     precisely in general.  What we are really testing is that a flat background input
     image has a relatively flat output image.
     """
-    # First check the raw kernl xval and kval for a variety of Lanczos order.
+    # First check the raw kernel xval and kval for a variety of Lanczos order.
     phases = np.linspace(0.0, 1.0, 101)
     for n in [1, 2, 3, 4, 5, 6, 7, 8, 15]:
         kernel = galsim.Lanczos(n)
